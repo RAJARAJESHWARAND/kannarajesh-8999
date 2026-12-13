@@ -111,3 +111,30 @@
     $('dropZone').before(b);
   }
 })();
+
+// ---- background play, notification and lock screen controls ----
+(() => {
+  const label = document.getElementById('playPauseText');
+  const rate = 8000, n = rate * 10, v = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, i % 2, true); // inaudible
+
+  const keeper = new Audio(URL.createObjectURL(new Blob([v.buffer], { type: 'audio/wav' })));
+  keeper.loop = true;
+  if (navigator.audioSession) navigator.audioSession.type = 'playback';
+  let timer;
+  const sync = () => {
+    clearTimeout(timer);
+    if (label.textContent === 'Pause') keeper.play().catch(() => {});
+    else timer = setTimeout(() => keeper.pause(), 3000); // gap between songs
+  };
+  new MutationObserver(sync).observe(label, { childList: true, characterData: true, subtree: true });
+  // mobile browsers need one tap before audio can start
+  document.addEventListener('click', () => {
+    keeper.play().then(() => { if (label.textContent !== 'Pause') keeper.pause(); }).catch(() => {});
+  }, { once: true, capture: true });
+})();
