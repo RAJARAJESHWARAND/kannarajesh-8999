@@ -1,0 +1,1814 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#070b14" />
+  <title>Stem Player — Vocals &amp; Music Splitter (Neural)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: { extend: { colors: { obsidian: '#070b14', surface: '#0e1524', surfaceElevated: '#161f33' } } }
+    };
+  </script>
+  <style>
+    html, body { height: 100%; background: #070b14; overscroll-behavior: none; }
+    body { -webkit-tap-highlight-color: transparent; }
+    .studio-slider { -webkit-appearance: none; appearance: none; height: 6px; border-radius: 9999px; outline: none; cursor: pointer;
+      background: linear-gradient(to right, #38bdf8 var(--p, 0%), #1e293b var(--p, 0%)); }
+    .studio-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; border-radius: 9999px; background: #fff; border: 0; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
+    .studio-slider::-moz-range-thumb { width: 20px; height: 20px; border-radius: 9999px; background: #fff; border: 0; }
+    .studio-slider:focus-visible { box-shadow: 0 0 0 2px rgba(56,189,248,.5); }
+    canvas { display: block; width: 100%; height: 100%; }
+    .view { animation: fadeIn .18s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    ::-webkit-scrollbar { width: 0; height: 0; }
+    button:disabled { opacity: .4; cursor: not-allowed; }
+  </style>
+</head>
+<body class="text-slate-200 antialiased">
+<div id="app" class="mx-auto w-full max-w-md h-[100dvh] flex flex-col bg-obsidian md:border-x md:border-slate-800 relative overflow-hidden">
+
+  <header class="shrink-0 px-4 pb-2 flex items-center justify-between" style="padding-top:max(env(safe-area-inset-top),14px)">
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 flex items-center justify-center shadow-lg shadow-sky-950/50">
+        <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+      </div>
+      <div>
+        <h1 class="text-sm font-bold text-white leading-tight">Stem Player</h1>
+        <p class="text-[10px] text-slate-400 leading-tight">Vocals &amp; Music Splitter</p>
+      </div>
+    </div>
+    <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-surface border border-slate-800 text-[11px]">
+      <span id="statusDot" class="w-2 h-2 rounded-full bg-sky-400"></span>
+      <span id="statusText" class="text-slate-300 font-medium">Ready</span>
+    </div>
+  </header>
+
+  <div id="noticeBox" class="hidden mx-4 mb-2 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-200 text-xs px-3.5 py-2.5" role="alert"></div>
+
+  <main class="flex-1 overflow-y-auto px-4 pb-4">
+
+    <section class="view" data-view="library" aria-label="Library">
+      <div id="dropZone" class="rounded-3xl border-2 border-dashed border-slate-700 bg-surface/70 p-5 text-center transition-all">
+        <p class="text-sm font-semibold text-white">Your Music</p>
+        <p class="text-[11px] text-slate-400 mt-1">Pick a whole folder — every song is added to the playlist and plays one after another.</p>
+        <div class="grid grid-cols-2 gap-2.5 mt-4">
+          <button id="folderBtn" type="button" class="py-3 rounded-2xl bg-emerald-500 active:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer">Select Folder</button>
+          <button id="filesBtn" type="button" class="py-3 rounded-2xl bg-sky-500 active:bg-sky-400 text-slate-950 text-xs font-bold cursor-pointer">Add Songs</button>
+        </div>
+        <button id="demoBtn" type="button" class="mt-2.5 w-full py-2.5 rounded-2xl bg-surfaceElevated border border-slate-700 text-xs font-semibold text-sky-300 cursor-pointer">Try the Demo Mix</button>
+        <input id="audioFileInput" type="file" multiple accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.aac,.opus" class="hidden" />
+        <input id="folderInput" type="file" webkitdirectory directory multiple class="hidden" />
+      </div>
+
+      <div class="flex items-center justify-between mt-5 mb-2">
+        <div>
+          <h2 class="text-sm font-semibold text-white">Playlist</h2>
+          <p id="playlistSummary" class="text-[11px] text-slate-400">No songs loaded.</p>
+        </div>
+        <button id="clearPlaylistBtn" type="button" class="px-3 py-1.5 rounded-xl bg-surfaceElevated border border-slate-700 text-[11px] font-medium text-slate-300 cursor-pointer">Clear</button>
+      </div>
+      <ul id="playlistList" class="space-y-1.5"></ul>
+    </section>
+
+    <section class="view hidden" data-view="player" aria-label="Now playing">
+      <div class="relative aspect-square w-full rounded-[2rem] overflow-hidden border border-slate-800 bg-gradient-to-br from-indigo-600/40 via-sky-500/15 to-emerald-500/30">
+        <canvas id="vizCanvas"></canvas>
+        <span id="vizBadge" class="absolute top-3 left-3 text-[10px] px-2.5 py-1 rounded-full bg-black/40 backdrop-blur text-sky-200 font-semibold">Music Only</span>
+      </div>
+
+      <div class="mt-4 text-center px-2">
+        <h2 id="trackTitle" class="text-lg font-bold text-white truncate">Demo Stereo Mix</h2>
+        <p id="trackSub" class="text-xs text-slate-400 mt-0.5 truncate">Load a folder from Library</p>
+      </div>
+
+      <div class="mt-4">
+        <input id="seekSlider" type="range" min="0" max="1000" step="1" value="0" aria-label="Seek" class="w-full studio-slider" />
+        <div class="flex justify-between text-[11px] tabular-nums text-slate-400 mt-1.5">
+          <span id="currentTimeText">0:00</span><span id="totalTimeText">0:16</span>
+        </div>
+      </div>
+
+      <div class="mt-2 flex items-center justify-between px-1">
+        <button id="shuffleBtn" type="button" aria-label="Shuffle" aria-pressed="false" class="w-11 h-11 rounded-full flex items-center justify-center text-slate-400 cursor-pointer">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"></path></svg>
+        </button>
+        <button id="prevBtn" type="button" aria-label="Previous" class="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9 12z"></path></svg>
+        </button>
+        <button id="playPauseBtn" type="button" aria-label="Play or pause" class="w-16 h-16 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-xl shadow-black/40 active:scale-95 transition cursor-pointer">
+          <svg id="playIcon" class="w-7 h-7 ml-0.5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>
+          <svg id="pauseIcon" class="w-7 h-7 hidden" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"></path></svg>
+          <span id="playPauseText" class="sr-only">Play</span>
+        </button>
+        <button id="nextBtn" type="button" aria-label="Next" class="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"></path></svg>
+        </button>
+        <button id="repeatBtn" type="button" aria-label="Repeat" class="relative w-11 h-11 rounded-full flex items-center justify-center text-slate-400 cursor-pointer">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"></path></svg>
+          <span id="repeatBadge" class="absolute -top-0.5 -right-0.5 text-[9px] font-bold hidden px-1 rounded-full bg-sky-400 text-slate-950">1</span>
+        </button>
+      </div>
+
+      <div class="mt-5 grid grid-cols-3 gap-1 p-1 rounded-2xl bg-surface border border-slate-800" role="group" aria-label="Playback mode">
+        <button type="button" data-mode="original" class="mode-seg py-2.5 rounded-xl text-xs font-semibold cursor-pointer">Original</button>
+        <button type="button" data-mode="instrumental" class="mode-seg py-2.5 rounded-xl text-xs font-semibold cursor-pointer">Music Only</button>
+        <button type="button" data-mode="voice" class="mode-seg py-2.5 rounded-xl text-xs font-semibold cursor-pointer">Vocals Only</button>
+      </div>
+
+      <div class="mt-3 rounded-2xl bg-surface border border-slate-800 p-3">
+        <div class="flex items-center justify-between gap-2 text-[11px]">
+          <span id="engineChip" class="font-semibold text-sky-300">Live DSP preview</span>
+          <span id="engineDetail" class="text-slate-400 text-right">HQ stems analyze automatically</span>
+        </div>
+        <div class="mt-2 w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+          <div id="stemProgressBar" class="h-full w-0 bg-gradient-to-r from-sky-400 via-indigo-400 to-emerald-400 transition-all duration-200"></div>
+        </div>
+      </div>
+
+      <div class="mt-3 flex items-center gap-3 px-1">
+        <svg class="w-4 h-4 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7"></path></svg>
+        <input id="volumeSlider" type="range" min="0" max="100" step="1" value="85" aria-label="Volume" class="flex-1 studio-slider" />
+        <span id="volumeValue" class="w-9 text-right text-[11px] tabular-nums text-slate-300">85%</span>
+      </div>
+    </section>
+
+    <section class="view hidden" data-view="mixer" aria-label="Stem mixer">
+      <div class="rounded-3xl bg-surface border border-slate-800 p-4">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold text-white">HQ Stem Engine</h2>
+          <span id="engineBadge" class="text-[10px] px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-medium">Live DSP</span>
+        </div>
+        <p id="stemAnalysisStatus" class="text-[11px] text-slate-400 mt-1.5 leading-relaxed">Short-time FFT separation: center-channel mask + harmonic/percussive split. Stems are analysed offline on this device.</p>
+        <p id="stemConfidenceReadout" class="text-[11px] font-semibold text-amber-300 mt-1.5 tabular-nums"></p>
+
+        <div class="grid grid-cols-2 gap-2 mt-3">
+          <button id="analyzeStemsBtn" type="button" class="py-2.5 rounded-xl bg-indigo-500 active:bg-indigo-400 text-white text-xs font-semibold cursor-pointer">Analyze Stems</button>
+          <button id="engineToggleBtn" type="button" aria-pressed="true" class="py-2.5 rounded-xl bg-surfaceElevated border border-slate-700 text-xs font-semibold text-sky-300 cursor-pointer">Use HQ: ON</button>
+          <button id="autoAnalyzeBtn" type="button" aria-pressed="true" class="py-2.5 rounded-xl bg-surfaceElevated border border-slate-700 text-xs font-semibold text-sky-300 cursor-pointer">Auto-analyze: ON</button>
+          <button id="maxIsolationBtn" type="button" aria-pressed="false" class="py-2.5 rounded-xl bg-surfaceElevated border border-slate-700 text-xs font-semibold text-amber-300 cursor-pointer">Max Isolation: OFF</button>
+        </div>
+        <p class="text-[10px] text-slate-500 mt-2">Max Isolation uses harder masks: cleaner separation, more "watery" artifacts. Re-analyze after changing it. (Ignored when a neural model is loaded.)</p>
+      </div>
+
+      <div id="stemStrips" class="mt-3 space-y-2.5"></div>
+    </section>
+
+    <section class="view hidden" data-view="tune" aria-label="Live DSP tuning">
+      <div class="rounded-3xl bg-surface border border-slate-800 p-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-white">Live DSP (instant preview)</h2>
+          <button id="resetDspBtn" type="button" class="px-3 py-1.5 rounded-xl bg-surfaceElevated border border-slate-700 text-[11px] font-medium text-slate-300 cursor-pointer">Reset</button>
+        </div>
+        <p class="text-[11px] text-slate-400 mt-1">Used while HQ stems are analysing, or when HQ is off.</p>
+
+        <div class="flex flex-wrap gap-2 mt-3">
+          <button type="button" data-preset="karaoke" class="preset-btn px-3 py-2 rounded-xl bg-surfaceElevated border border-slate-700 text-[11px] font-semibold text-emerald-300 cursor-pointer">Karaoke</button>
+          <button type="button" data-preset="vocal-focus" class="preset-btn px-3 py-2 rounded-xl bg-surfaceElevated border border-slate-700 text-[11px] font-semibold text-amber-300 cursor-pointer">Vocal Focus</button>
+          <button type="button" data-preset="acapella-ultra" class="preset-btn px-3 py-2 rounded-xl bg-surfaceElevated border border-slate-700 text-[11px] font-semibold text-amber-300 cursor-pointer">A Cappella</button>
+          <button type="button" data-preset="podcast" class="preset-btn px-3 py-2 rounded-xl bg-surfaceElevated border border-slate-700 text-[11px] font-semibold text-sky-300 cursor-pointer">Speech</button>
+        </div>
+
+        <div class="space-y-4 mt-4">
+          <label class="block"><div class="flex justify-between text-[11px] text-slate-400 mb-1.5"><span>Separation Strength</span><span id="strengthValue" class="text-slate-200 font-semibold tabular-nums">96%</span></div>
+            <input id="strengthSlider" type="range" min="0" max="100" step="1" value="96" class="w-full studio-slider" /></label>
+          <label class="block"><div class="flex justify-between text-[11px] text-slate-400 mb-1.5"><span>Vocal Low Cut</span><span id="lowCutValue" class="text-slate-200 font-semibold tabular-nums">260 Hz</span></div>
+            <input id="lowCutSlider" type="range" min="80" max="600" step="5" value="260" class="w-full studio-slider" /></label>
+          <label class="block"><div class="flex justify-between text-[11px] text-slate-400 mb-1.5"><span>Vocal High Cut</span><span id="highCutValue" class="text-slate-200 font-semibold tabular-nums">3800 Hz</span></div>
+            <input id="highCutSlider" type="range" min="2000" max="8000" step="50" value="3800" class="w-full studio-slider" /></label>
+          <label class="block"><div class="flex justify-between text-[11px] text-slate-400 mb-1.5"><span>Stereo Width</span><span id="widthValue" class="text-slate-200 font-semibold tabular-nums">115%</span></div>
+            <input id="widthSlider" type="range" min="0" max="200" step="1" value="115" class="w-full studio-slider" /></label>
+        </div>
+      </div>
+
+      <div class="mt-3 rounded-2xl bg-surface/80 border border-slate-800 p-4 text-[11px] text-slate-400 leading-relaxed">
+        <p class="text-amber-300 font-semibold mb-1">About accuracy</p>
+        Splitting a finished stereo song into vocals and music is an estimate, not an exact subtraction. The built-in engine uses signal-processing masks and works best on studio songs with centered vocals. For much cleaner results load a neural (MDX-Net .onnx) model in the Mixer tab; even that is not 100%.
+      </div>
+    </section>
+  </main>
+
+  <div id="miniPlayer" class="hidden shrink-0 mx-3 mb-2 rounded-2xl bg-surfaceElevated border border-slate-700 overflow-hidden shadow-xl shadow-black/40">
+    <div class="flex items-center gap-3 px-3 py-2">
+      <button id="miniOpenBtn" type="button" class="flex-1 min-w-0 text-left cursor-pointer">
+        <span id="miniTitle" class="block text-xs font-semibold text-white truncate">Demo Stereo Mix</span>
+        <span id="miniSub" class="block text-[10px] text-slate-400 truncate">Music Only</span>
+      </button>
+      <button id="miniPlayBtn" type="button" aria-label="Play or pause" class="w-9 h-9 rounded-full bg-white text-slate-950 flex items-center justify-center cursor-pointer">
+        <svg id="miniPlayIcon" class="w-4 h-4 ml-0.5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>
+        <svg id="miniPauseIcon" class="w-4 h-4 hidden" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"></path></svg>
+      </button>
+      <button id="miniNextBtn" type="button" aria-label="Next" class="w-8 h-8 rounded-full flex items-center justify-center text-slate-200 cursor-pointer">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"></path></svg>
+      </button>
+    </div>
+    <div class="h-0.5 bg-slate-800"><div id="miniProgress" class="h-full w-0 bg-sky-400"></div></div>
+  </div>
+
+  <nav class="shrink-0 grid grid-cols-4 bg-surface/95 border-t border-slate-800" style="padding-bottom:env(safe-area-inset-bottom)" aria-label="Sections">
+    <button type="button" data-tab="library" class="tab-btn flex flex-col items-center gap-1 py-2.5 text-[10px] font-semibold cursor-pointer">
+      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Library
+    </button>
+    <button type="button" data-tab="player" class="tab-btn flex flex-col items-center gap-1 py-2.5 text-[10px] font-semibold cursor-pointer">
+      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="m10 8 6 4-6 4z"></path></svg>Player
+    </button>
+    <button type="button" data-tab="mixer" class="tab-btn flex flex-col items-center gap-1 py-2.5 text-[10px] font-semibold cursor-pointer">
+      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"></path></svg>Mixer
+    </button>
+    <button type="button" data-tab="tune" class="tab-btn flex flex-col items-center gap-1 py-2.5 text-[10px] font-semibold cursor-pointer">
+      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>Tune
+    </button>
+  </nav>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const STEM_KEYS = ['vocals', 'drums', 'bass', 'melodic'];
+  const STEM_META = {
+    vocals:  { n: 'Vocals',          sub: 'Center harmonic / formant', color: 'text-amber-300' },
+    drums:   { n: 'Drums / Kick',    sub: 'Percussive transients',     color: 'text-rose-300' },
+    bass:    { n: 'Bass / Low',      sub: 'Sub & low end',             color: 'text-indigo-300' },
+    melodic: { n: 'Melodic / Stereo',sub: 'Harmonic accompaniment',    color: 'text-emerald-300' }
+  };
+  const MODE_LABEL = { original: 'Original Mix', instrumental: 'Music Only', voice: 'Vocals Only' };
+
+  const state = {
+    mode: 'instrumental', useSpectralEngine: true, autoAnalyze: true, maxIsolation: false,
+    isAnalyzingStems: false, hasSpectralStems: false, analysisPct: 0, vocalShare: null,
+    stemBuffers: { vocals: null, drums: null, bass: null, melodic: null },
+    stemMix: {
+      vocals: { volume: 1, mute: false, solo: false }, drums: { volume: 1, mute: false, solo: false },
+      bass: { volume: 1, mute: false, solo: false },   melodic: { volume: 1, mute: false, solo: false }
+    },
+    isPlaying: false, repeatMode: 'off', shuffle: false,
+    duration: 16, offset: 0, playStartCtxTime: 0, isSeeking: false,
+    trackTitle: 'Demo Stereo Mix', sampleRate: 44100, channelCount: 2,
+    strength: 0.96, lowCutHz: 260, highCutHz: 3800, stereoWidth: 1.15, volume: 0.85,
+    playlist: [], currentIndex: -1, playedSet: new Set(), history: [],
+    view: 'library', hasTrack: false, animFrameId: null
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const dom = {
+    noticeBox: $('noticeBox'), statusDot: $('statusDot'), statusText: $('statusText'),
+    views: Array.from(document.querySelectorAll('.view')),
+    tabs: Array.from(document.querySelectorAll('.tab-btn')),
+    dropZone: $('dropZone'), folderBtn: $('folderBtn'), filesBtn: $('filesBtn'), demoBtn: $('demoBtn'),
+    folderInput: $('folderInput'), audioFileInput: $('audioFileInput'),
+    playlistList: $('playlistList'), playlistSummary: $('playlistSummary'), clearPlaylistBtn: $('clearPlaylistBtn'),
+    vizCanvas: $('vizCanvas'), vizBadge: $('vizBadge'), trackTitle: $('trackTitle'), trackSub: $('trackSub'),
+    seekSlider: $('seekSlider'), currentTimeText: $('currentTimeText'), totalTimeText: $('totalTimeText'),
+    shuffleBtn: $('shuffleBtn'), prevBtn: $('prevBtn'), nextBtn: $('nextBtn'), repeatBtn: $('repeatBtn'), repeatBadge: $('repeatBadge'),
+    playPauseBtn: $('playPauseBtn'), playPauseText: $('playPauseText'), playIcon: $('playIcon'), pauseIcon: $('pauseIcon'),
+    modeBtns: Array.from(document.querySelectorAll('.mode-seg')),
+    engineChip: $('engineChip'), engineDetail: $('engineDetail'), stemProgressBar: $('stemProgressBar'),
+    volumeSlider: $('volumeSlider'), volumeValue: $('volumeValue'),
+    engineBadge: $('engineBadge'), stemAnalysisStatus: $('stemAnalysisStatus'), stemConfidenceReadout: $('stemConfidenceReadout'),
+    analyzeStemsBtn: $('analyzeStemsBtn'), engineToggleBtn: $('engineToggleBtn'),
+    autoAnalyzeBtn: $('autoAnalyzeBtn'), maxIsolationBtn: $('maxIsolationBtn'), stemStrips: $('stemStrips'),
+    stemMuteBtns: [], stemSoloBtns: [], stemVolSliders: [],
+    strengthSlider: $('strengthSlider'), strengthValue: $('strengthValue'),
+    lowCutSlider: $('lowCutSlider'), lowCutValue: $('lowCutValue'),
+    highCutSlider: $('highCutSlider'), highCutValue: $('highCutValue'),
+    widthSlider: $('widthSlider'), widthValue: $('widthValue'),
+    presetBtns: Array.from(document.querySelectorAll('.preset-btn')), resetDspBtn: $('resetDspBtn'),
+    miniPlayer: $('miniPlayer'), miniTitle: $('miniTitle'), miniSub: $('miniSub'), miniProgress: $('miniProgress'),
+    miniPlayBtn: $('miniPlayBtn'), miniPlayIcon: $('miniPlayIcon'), miniPauseIcon: $('miniPauseIcon'),
+    miniNextBtn: $('miniNextBtn'), miniOpenBtn: $('miniOpenBtn')
+  };
+
+  function buildStemStrips() {
+    dom.stemStrips.innerHTML = STEM_KEYS.map((k) => {
+      const m = STEM_META[k];
+      return `
+      <div class="rounded-2xl bg-surface border border-slate-800 p-3.5">
+        <div class="flex items-center justify-between gap-2">
+          <div><span class="text-xs font-semibold ${m.color} block">${m.n}</span><span class="text-[10px] text-slate-400">${m.sub}</span></div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-stem="${k}" class="stem-mute-btn"></button>
+            <button type="button" data-stem="${k}" class="stem-solo-btn"></button>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 mt-3">
+          <input type="range" min="0" max="150" step="1" value="100" data-stem="${k}" aria-label="${m.n} level" class="flex-1 studio-slider stem-vol-slider" />
+          <span id="stemVolLabel-${k}" class="w-10 text-right text-[11px] tabular-nums text-slate-200 font-semibold">100%</span>
+        </div>
+      </div>`;
+    }).join('');
+    dom.stemMuteBtns = Array.from(document.querySelectorAll('.stem-mute-btn'));
+    dom.stemSoloBtns = Array.from(document.querySelectorAll('.stem-solo-btn'));
+    dom.stemVolSliders = Array.from(document.querySelectorAll('.stem-vol-slider'));
+  }
+
+  let audioCtx = null, audioBuffer = null, sourceNode = null, stemSourceNodes = null, activeWorker = null;
+  let splitter, leftGain, rightGain, invRightGain, originalBus, midBus, sideBus, widthGain;
+  let instBassLowPassA, instBassLowPassB, instBassGain;
+  let vocalHpfA, vocalHpfB, vocalLpfA, vocalLpfB, vocalFormantLow, vocalFormantHigh, vocalDeEssCut, instVocalNotch;
+  let instMerger, instMidFeedL, instMidFeedR, instSideFeedL, instSideFeedR, instSideInvR;
+  let voiceMerger, voiceMidFeedL, voiceMidFeedR, voiceSideFeedL, voiceSideFeedR, voiceSideInvR;
+  let originalGain, instReconGain, voiceReconGain, spectralMasterGain, stemGainNodes, sumBus, compressor, masterGain;
+  let analyserFreq, freqData;
+
+  function showNotice(message) {
+    if (!message) { dom.noticeBox.textContent = ''; dom.noticeBox.classList.add('hidden'); return; }
+    dom.noticeBox.textContent = message;
+    dom.noticeBox.classList.remove('hidden');
+  }
+
+  function formatTime(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return '0:00';
+    const t = Math.floor(sec);
+    return `${Math.floor(t / 60)}:${t % 60 < 10 ? '0' : ''}${t % 60}`;
+  }
+
+  function paintSlider(el) {
+    const min = parseFloat(el.min || '0'), max = parseFloat(el.max || '100');
+    const p = max > min ? ((parseFloat(el.value) - min) / (max - min)) * 100 : 0;
+    el.style.setProperty('--p', p + '%');
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function shouldLoop() { return state.repeatMode === 'one' || state.playlist.length === 0; }
+  function isSpectralActive() { return state.useSpectralEngine && state.hasSpectralStems && state.mode !== 'original'; }
+
+  function computeStemEffectiveGain(k) {
+    const cfg = state.stemMix[k];
+    if (cfg.mute) return 0;
+    const anySolo = STEM_KEYS.some((s) => state.stemMix[s].solo);
+    if (anySolo) return cfg.solo ? cfg.volume : 0;
+    if (state.mode === 'instrumental') return k === 'vocals' ? 0 : cfg.volume;
+    if (state.mode === 'voice') return k === 'vocals' ? cfg.volume * 1.1 : 0;
+    return cfg.volume;
+  }
+
+  function createDemoStereoBuffer(ctx) {
+    const sr = ctx.sampleRate, length = Math.floor(sr * 16);
+    const buffer = ctx.createBuffer(2, length, sr);
+    const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+    const chordFreqs = [130.81, 164.81, 196.0, 246.94];
+    const vocalNotes = [261.63, 293.66, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66];
+    for (let i = 0; i < length; i++) {
+      const t = i / sr, beat = (t * 2) % 1, step = Math.floor(t * 2) % vocalNotes.length;
+      const f0 = vocalNotes[step];
+      const env = Math.sin(Math.min(1, beat * 6) * (Math.PI / 2)) * Math.exp(-beat * 1.4);
+      const vib = 1 + 0.006 * Math.sin(2 * Math.PI * 5.5 * t);
+      const vocal = env * 0.24 * (Math.sin(2 * Math.PI * f0 * vib * t) + 0.45 * Math.sin(2 * Math.PI * f0 * 2 * vib * t) + 0.2 * Math.sin(2 * Math.PI * f0 * 3 * vib * t));
+      const kick = 0.28 * Math.exp(-beat * 18) * Math.sin(2 * Math.PI * (48 + 75 * Math.exp(-beat * 26)) * t);
+      let padL = 0, padR = 0;
+      for (let c = 0; c < chordFreqs.length; c++) {
+        const cf = chordFreqs[c], ph = c * 1.1;
+        padL += 0.06 * Math.sin(2 * Math.PI * cf * t + ph);
+        padR += 0.06 * Math.cos(2 * Math.PI * (cf * 1.003) * t - ph);
+      }
+      const an = chordFreqs[Math.floor(t * 8) % chordFreqs.length] * 2;
+      const arp = 0.11 * Math.exp(-((t * 8) % 1) * 7) * Math.sin(2 * Math.PI * an * t);
+      left[i] = vocal + kick + padL + arp;
+      right[i] = vocal + kick + padR - arp;
+    }
+    return buffer;
+  }
+
+  function getCurrentPlaybackTime() {
+    if (!state.isPlaying || !audioCtx || !audioBuffer) return state.offset;
+    const elapsed = audioCtx.currentTime - state.playStartCtxTime;
+    if (shouldLoop() && audioBuffer.duration > 0) return elapsed % audioBuffer.duration;
+    return Math.min(elapsed, audioBuffer.duration);
+  }
+
+  function pausePlayback() {
+    if (!state.isPlaying) return;
+    state.offset = getCurrentPlaybackTime();
+    stopSourceNode();
+    state.isPlaying = false;
+    syncTransportUI();
+  }
+
+  function stopPlayback() {
+    stopSourceNode();
+    state.isPlaying = false;
+    state.offset = 0;
+    syncTransportUI();
+    updateTimelineUI(0);
+  }
+
+  // ---- built-in DSP stem engine (Web Worker / main-thread fallback) ----
+  function stemWorkerMain(self) {
+    const N = 2048, H = 1024, NB = N / 2 + 1;
+    const TW = 8, FW = 8, BF = 160;
+
+    const rev = new Uint16Array(N);
+    for (let i = 0; i < N; i++) { let r = 0, x = i; for (let b = 1; b < N; b <<= 1) { r = (r << 1) | (x & 1); x >>= 1; } rev[i] = r; }
+    const cosT = new Float32Array(N / 2), sinT = new Float32Array(N / 2);
+    for (let i = 0; i < N / 2; i++) { cosT[i] = Math.cos(2 * Math.PI * i / N); sinT[i] = Math.sin(2 * Math.PI * i / N); }
+    const win = new Float32Array(N);
+    for (let i = 0; i < N; i++) win[i] = Math.sin(Math.PI * i / N);
+    const re = new Float32Array(N), im = new Float32Array(N);
+
+    function fft(inv) {
+      for (let i = 0; i < N; i++) {
+        const j = rev[i];
+        if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+      }
+      for (let size = 2; size <= N; size <<= 1) {
+        const half = size >> 1, step = N / size;
+        for (let i = 0; i < N; i += size) {
+          for (let j = 0, k = 0; j < half; j++, k += step) {
+            const wr = cosT[k], wi = inv ? sinT[k] : -sinT[k];
+            const a = i + j, b = a + half;
+            const xr = re[b] * wr - im[b] * wi, xi = re[b] * wi + im[b] * wr;
+            re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+          }
+        }
+      }
+      if (inv) for (let i = 0; i < N; i++) { re[i] /= N; im[i] /= N; }
+    }
+
+    function median(a, n) {
+      for (let i = 1; i < n; i++) { const v = a[i]; let j = i - 1; while (j >= 0 && a[j] > v) { a[j + 1] = a[j]; j--; } a[j + 1] = v; }
+      return a[n >> 1];
+    }
+
+    self.onmessage = async (e) => {
+      const { left, right, sampleRate: sr, maxIsolation } = e.data;
+      let lastYield = self.yieldToUI ? performance.now() : 0;
+      const len = left.length;
+      const F = Math.ceil(len / H) + 1;
+
+      const vb = new Float32Array(NB), Bw = new Float32Array(NB);
+      for (let k = 0; k < NB; k++) {
+        const f = k * sr / N;
+        let v;
+        if (f < 90) v = 0;
+        else if (f < 180) v = 0.5 - 0.5 * Math.cos(Math.PI * (f - 90) / 90);
+        else if (f < 5000) v = 1;
+        else if (f < 10000) v = 1 - 0.65 * (f - 5000) / 5000;
+        else if (f < 16000) v = 0.35 - 0.25 * (f - 10000) / 6000;
+        else v = 0.1;
+        vb[k] = v;
+        Bw[k] = f <= 100 ? 1 : (f >= 180 ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * (f - 100) / 80));
+      }
+
+      const outV = new Float32Array(len), outB = new Float32Array(len);
+      const outDL = new Float32Array(len), outDR = new Float32Array(len);
+      const outML = new Float32Array(len), outMR = new Float32Array(len);
+
+      const EFmax = BF + 2 * TW;
+      const Lr = new Float32Array(EFmax * NB), Li = new Float32Array(EFmax * NB);
+      const Rr = new Float32Array(EFmax * NB), Ri = new Float32Array(EFmax * NB);
+      const Mg = new Float32Array(EFmax * NB);
+      const hv = new Float32Array(NB);
+      const mV = new Float32Array(NB), mB = new Float32Array(NB), mD = new Float32Array(NB), mO = new Float32Array(NB);
+      const tmp = new Float32Array(2 * Math.max(TW, FW) + 1);
+
+      function pack(k, ar, ai, br, bi) {
+        re[k] = ar - bi; im[k] = ai + br;
+        if (k > 0 && k < NB - 1) { const j = N - k; re[j] = ar + bi; im[j] = br - ai; }
+      }
+      function ola(start, outA, outB2) {
+        for (let i = 0; i < N; i++) {
+          const idx = start + i;
+          if (idx < 0 || idx >= len) continue;
+          outA[idx] += re[i] * win[i];
+          outB2[idx] += im[i] * win[i];
+        }
+      }
+
+      for (let c0 = 0; c0 < F; c0 += BF) {
+        const c1 = Math.min(F, c0 + BF);
+        const e0 = Math.max(0, c0 - TW), e1 = Math.min(F, c1 + TW), EF = e1 - e0;
+
+        for (let f = e0; f < e1; f++) {
+          const start = f * H - H;
+          for (let i = 0; i < N; i++) {
+            const idx = start + i;
+            if (idx < 0 || idx >= len) { re[i] = 0; im[i] = 0; }
+            else { re[i] = left[idx] * win[i]; im[i] = right[idx] * win[i]; }
+          }
+          fft(false);
+          const base = (f - e0) * NB;
+          for (let k = 0; k < NB; k++) {
+            const j = (N - k) & (N - 1);
+            const a = re[k], b = im[k], c = re[j], d = im[j];
+            const lr = (a + c) * 0.5, li = (b - d) * 0.5, rr = (b + d) * 0.5, ri = (c - a) * 0.5;
+            Lr[base + k] = lr; Li[base + k] = li; Rr[base + k] = rr; Ri[base + k] = ri;
+            const mr = (lr + rr) * 0.5, mi = (li + ri) * 0.5;
+            Mg[base + k] = Math.sqrt(mr * mr + mi * mi);
+          }
+        }
+
+        for (let f = c0; f < c1; f++) {
+          if (self.yieldToUI) {
+            const nowT = performance.now();
+            if (nowT - lastYield > 12) {
+              await self.yieldToUI();
+              lastYield = performance.now();
+              if (self.cancelled && self.cancelled()) return;
+            }
+          }
+          const r = f - e0, base = r * NB;
+          const t0 = Math.max(0, r - TW), t1 = Math.min(EF - 1, r + TW), nt = t1 - t0 + 1;
+          for (let k = 0; k < NB; k++) {
+            for (let j = 0; j < nt; j++) tmp[j] = Mg[(t0 + j) * NB + k];
+            hv[k] = median(tmp, nt);
+          }
+          for (let k = 0; k < NB; k++) {
+            const k0 = Math.max(0, k - FW), k1 = Math.min(NB - 1, k + FW), nf = k1 - k0 + 1;
+            for (let j = 0; j < nf; j++) tmp[j] = Mg[base + k0 + j];
+            const p = median(tmp, nf), h = hv[k];
+
+            const lr = Lr[base + k], li = Li[base + k], rr = Rr[base + k], ri = Ri[base + k];
+            const pL = lr * lr + li * li, pR = rr * rr + ri * ri;
+            const sim = 2 * (lr * rr + li * ri) / (pL + pR + 1e-12);
+            const s2 = sim > 0 ? sim * sim : 0;
+            const cc = maxIsolation ? s2 * s2 : s2;
+
+            let wh;
+            if (maxIsolation) { const h2 = h * h, p2 = p * p, h4 = h2 * h2, p4 = p2 * p2; wh = h4 / (h4 + p4 + 1e-20); }
+            else { const h2 = h * h, p2 = p * p; wh = h2 / (h2 + p2 + 1e-20); }
+
+            let sv = wh * cc * vb[k];
+            let sd = 1 - wh;
+            let so = wh * (1 - cc * vb[k]) + 0.01;
+            if (maxIsolation) { sv *= sv; sd *= sd; so *= so; }
+            const tot = sv + sd + so + 1e-20;
+            const v = sv / tot, d = sd / tot, o = so / tot;
+            const B = Bw[k];
+            mV[k] = v; mB[k] = B * (d + o); mD[k] = (1 - B) * d; mO[k] = (1 - B) * o;
+          }
+
+          const start = f * H - H;
+
+          for (let k = 0; k < NB; k++) {
+            const mr = (Lr[base + k] + Rr[base + k]) * 0.5, mi = (Li[base + k] + Ri[base + k]) * 0.5;
+            pack(k, mV[k] * mr, mV[k] * mi, mB[k] * mr, mB[k] * mi);
+          }
+          fft(true); ola(start, outV, outB);
+
+          for (let k = 0; k < NB; k++) {
+            const m = mD[k];
+            pack(k, m * Lr[base + k], m * Li[base + k], m * Rr[base + k], m * Ri[base + k]);
+          }
+          fft(true); ola(start, outDL, outDR);
+
+          for (let k = 0; k < NB; k++) {
+            const m = mO[k];
+            pack(k, m * Lr[base + k], m * Li[base + k], m * Rr[base + k], m * Ri[base + k]);
+          }
+          fft(true); ola(start, outML, outMR);
+        }
+        self.postMessage({ type: 'progress', progress: Math.round((c1 / F) * 100) });
+      }
+
+      let eV = 0, eM = 0;
+      for (let i = 0; i < len; i++) { const m = (left[i] + right[i]) * 0.5; eM += m * m; eV += outV[i] * outV[i]; }
+      const share = eM > 0 ? Math.min(1, eV / eM) : 0;
+
+      self.postMessage({
+        type: 'done', share,
+        vocals: outV.buffer, bass: outB.buffer, drumsL: outDL.buffer, drumsR: outDR.buffer, melL: outML.buffer, melR: outMR.buffer
+      }, [outV.buffer, outB.buffer, outDL.buffer, outDR.buffer, outML.buffer, outMR.buffer]);
+    };
+  }
+
+  function createMainThreadRunner() {
+    const fakeSelf = {};
+    let cancelled = false;
+    let mc = null;
+    try { mc = new MessageChannel(); } catch (e) { mc = null; }
+    fakeSelf.yieldToUI = () => new Promise((resolve) => {
+      if (mc) { mc.port1.onmessage = () => resolve(); mc.port2.postMessage(0); }
+      else setTimeout(resolve, 0);
+    });
+    fakeSelf.cancelled = () => cancelled;
+    const closePorts = () => { if (mc) { try { mc.port1.close(); mc.port2.close(); } catch (e) { /* ignore */ } mc = null; } };
+    const runner = {
+      mainThread: true, _blobUrl: null, onmessage: null, onerror: null,
+      postMessage(data) {
+        fakeSelf.postMessage = (m) => {
+          if (m && m.type === 'done') closePorts();
+          if (!cancelled && runner.onmessage) runner.onmessage({ data: m });
+        };
+        Promise.resolve(fakeSelf.onmessage({ data })).catch((err) => { if (!cancelled && runner.onerror) runner.onerror(err); });
+      },
+      terminate() { cancelled = true; closePorts(); }
+    };
+    stemWorkerMain(fakeSelf);
+    return runner;
+  }
+
+  function createSpectralStemWorker() {
+    if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && window.URL && URL.createObjectURL) {
+      let url = null;
+      try {
+        const blob = new Blob(['(' + stemWorkerMain.toString() + ')(self)'], { type: 'application/javascript' });
+        url = URL.createObjectURL(blob);
+        const worker = new Worker(url);
+        worker._blobUrl = url;
+        return worker;
+      } catch (e) {
+        if (url) { try { URL.revokeObjectURL(url); } catch (e2) { /* ignore */ } }
+      }
+    }
+    return createMainThreadRunner();
+  }
+
+  function disposeWorker(w) { if (!w) return; w.terminate(); if (w._blobUrl) URL.revokeObjectURL(w._blobUrl); }
+
+  function cancelStemAnalysis() {
+    if (activeWorker) { disposeWorker(activeWorker); activeWorker = null; }
+    if (state.isAnalyzingStems) {
+      state.isAnalyzingStems = false;
+      state.analysisPct = 0;
+      dom.analyzeStemsBtn.disabled = false;
+      dom.analyzeStemsBtn.textContent = 'Analyze Stems';
+    }
+  }
+
+  function runSpectralStemAnalysis() {
+    if (state.isAnalyzingStems || !audioBuffer) return;
+    if (window.StemApp && window.StemApp.neuralReady()) { window.StemApp.neuralRun(); return; }
+    try {
+      showNotice('');
+      const ctx = ensureAudioContext();
+      cancelStemAnalysis();
+
+      state.isAnalyzingStems = true;
+      state.analysisPct = 2;
+      dom.analyzeStemsBtn.disabled = true;
+      dom.analyzeStemsBtn.textContent = 'Analyzing...';
+      updateEngineUI();
+
+      const analysedBuffer = audioBuffer;
+      const makePayload = () => {
+        const l = new Float32Array(analysedBuffer.getChannelData(0));
+        const r = analysedBuffer.numberOfChannels > 1 ? new Float32Array(analysedBuffer.getChannelData(1)) : new Float32Array(l);
+        return { left: l, right: r, sampleRate: analysedBuffer.sampleRate, maxIsolation: state.maxIsolation };
+      };
+
+      let worker = createSpectralStemWorker();
+      activeWorker = worker;
+
+      worker.onmessage = (event) => {
+        if (worker !== activeWorker) return;
+        const msg = event.data;
+        if (!msg) return;
+        if (msg.type === 'progress') {
+          state.analysisPct = msg.progress;
+          updateEngineUI();
+        } else if (msg.type === 'done') {
+          const sr = analysedBuffer.sampleRate, frames = analysedBuffer.length;
+          const mk = (chs) => {
+            const b = ctx.createBuffer(chs.length, frames, sr);
+            chs.forEach((ab, i) => b.copyToChannel(new Float32Array(ab), i));
+            return b;
+          };
+          state.stemBuffers = {
+            vocals: mk([msg.vocals]), bass: mk([msg.bass]),
+            drums: mk([msg.drumsL, msg.drumsR]), melodic: mk([msg.melL, msg.melR])
+          };
+          state.vocalShare = msg.share;
+          state.hasSpectralStems = true;
+          state.isAnalyzingStems = false;
+          state.analysisPct = 100;
+          dom.analyzeStemsBtn.disabled = false;
+          dom.analyzeStemsBtn.textContent = 'Re-Analyze';
+          disposeWorker(worker);
+          activeWorker = null;
+          if (state.isPlaying) startStemSources(getCurrentPlaybackTime());
+          syncModeUI();
+        }
+      };
+      worker.onerror = () => {
+        if (!worker.mainThread && worker === activeWorker) {
+          const onMsg = worker.onmessage, onErr = worker.onerror;
+          disposeWorker(worker);
+          const mt = createMainThreadRunner();
+          mt.onmessage = onMsg; mt.onerror = onErr;
+          worker = mt; activeWorker = mt;
+          mt.postMessage(makePayload());
+          return;
+        }
+        disposeWorker(worker);
+        if (activeWorker === worker) activeWorker = null;
+        state.isAnalyzingStems = false;
+        state.analysisPct = 0;
+        dom.analyzeStemsBtn.disabled = false;
+        dom.analyzeStemsBtn.textContent = 'Analyze Stems';
+        showNotice('HQ analysis failed on this device — staying on Live DSP.');
+        syncModeUI();
+      };
+      const payload = makePayload();
+      if (worker.mainThread) worker.postMessage(payload);
+      else worker.postMessage(payload, [payload.left.buffer, payload.right.buffer]);
+    } catch (err) {
+      state.isAnalyzingStems = false;
+      dom.analyzeStemsBtn.disabled = false;
+      dom.analyzeStemsBtn.textContent = 'Analyze Stems';
+      showNotice('Stem engine error: ' + (err && err.message ? err.message : 'Unable to analyze audio.'));
+    }
+  }
+
+  // ---- Web Audio graph ----
+  function biquad(type, freq, q, gain) {
+    const f = audioCtx.createBiquadFilter();
+    f.type = type; f.frequency.value = freq; f.Q.value = q;
+    if (gain !== undefined) f.gain.value = gain;
+    return f;
+  }
+
+  function ensureAudioContext() {
+    if (audioCtx) return audioCtx;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) throw new Error('Web Audio API is not supported in this browser.');
+    audioCtx = new Ctx();
+    const g = () => audioCtx.createGain();
+
+    splitter = audioCtx.createChannelSplitter(2);
+    leftGain = g(); rightGain = g(); invRightGain = g(); invRightGain.gain.value = -1;
+    originalBus = g(); midBus = g(); sideBus = g(); widthGain = g();
+
+    instBassLowPassA = biquad('lowpass', 180, 0.707);
+    instBassLowPassB = biquad('lowpass', 180, 0.707);
+    instBassGain = g();
+
+    vocalHpfA = biquad('highpass', state.lowCutHz, 0.707);
+    vocalHpfB = biquad('highpass', state.lowCutHz, 0.707);
+    vocalLpfA = biquad('lowpass', state.highCutHz, 0.707);
+    vocalLpfB = biquad('lowpass', state.highCutHz, 0.707);
+    vocalFormantLow = biquad('peaking', 560, 1.1, 3.5);
+    vocalFormantHigh = biquad('peaking', 2100, 1.15, 4.5);
+    vocalDeEssCut = biquad('peaking', 5200, 1.6, -7.0);
+    instVocalNotch = biquad('peaking', 1150, 0.85, -9.0);
+
+    instMerger = audioCtx.createChannelMerger(2);
+    instMidFeedL = g(); instMidFeedR = g(); instSideFeedL = g(); instSideFeedR = g();
+    instSideInvR = g(); instSideInvR.gain.value = -1;
+    voiceMerger = audioCtx.createChannelMerger(2);
+    voiceMidFeedL = g(); voiceMidFeedR = g(); voiceSideFeedL = g(); voiceSideFeedR = g();
+    voiceSideInvR = g(); voiceSideInvR.gain.value = -1;
+
+    originalGain = g(); instReconGain = g(); voiceReconGain = g(); sumBus = g();
+
+    spectralMasterGain = g(); spectralMasterGain.gain.value = 0;
+    stemGainNodes = {};
+    STEM_KEYS.forEach((k) => { stemGainNodes[k] = g(); stemGainNodes[k].connect(spectralMasterGain); });
+    spectralMasterGain.connect(sumBus);
+
+    compressor = audioCtx.createDynamicsCompressor();
+    compressor.threshold.value = -15; compressor.knee.value = 16; compressor.ratio.value = 4.5;
+    compressor.attack.value = 0.008; compressor.release.value = 0.18;
+
+    masterGain = g(); masterGain.gain.value = state.volume;
+
+    analyserFreq = audioCtx.createAnalyser();
+    analyserFreq.fftSize = 1024; analyserFreq.smoothingTimeConstant = 0.8;
+    freqData = new Uint8Array(analyserFreq.frequencyBinCount);
+
+    splitter.connect(leftGain, 0);
+    splitter.connect(rightGain, 1);
+    splitter.connect(invRightGain, 1);
+
+    leftGain.connect(originalBus); rightGain.connect(originalBus);
+
+    const midHalfL = g(), midHalfR = g(); midHalfL.gain.value = 0.5; midHalfR.gain.value = 0.5;
+    leftGain.connect(midHalfL); rightGain.connect(midHalfR);
+    midHalfL.connect(midBus); midHalfR.connect(midBus);
+
+    const sideHalfL = g(), sideHalfR = g(); sideHalfL.gain.value = 0.5; sideHalfR.gain.value = 0.5;
+    leftGain.connect(sideHalfL); invRightGain.connect(sideHalfR);
+    sideHalfL.connect(sideBus); sideHalfR.connect(sideBus);
+    sideBus.connect(widthGain);
+
+    midBus.connect(instBassLowPassA); instBassLowPassA.connect(instBassLowPassB); instBassLowPassB.connect(instBassGain);
+    instBassGain.connect(instMidFeedL); instBassGain.connect(instMidFeedR);
+
+    midBus.connect(vocalHpfA); vocalHpfA.connect(vocalHpfB); vocalHpfB.connect(vocalLpfA); vocalLpfA.connect(vocalLpfB);
+    vocalLpfB.connect(vocalFormantLow); vocalFormantLow.connect(vocalFormantHigh); vocalFormantHigh.connect(vocalDeEssCut);
+
+    vocalDeEssCut.connect(instVocalNotch);
+    instVocalNotch.connect(instMidFeedL); instVocalNotch.connect(instMidFeedR);
+    widthGain.connect(instSideFeedL); widthGain.connect(instSideFeedR);
+    instSideFeedR.connect(instSideInvR);
+    instMidFeedL.connect(instMerger, 0, 0); instSideFeedL.connect(instMerger, 0, 0);
+    instMidFeedR.connect(instMerger, 0, 1); instSideInvR.connect(instMerger, 0, 1);
+
+    vocalDeEssCut.connect(voiceMidFeedL); vocalDeEssCut.connect(voiceMidFeedR);
+    widthGain.connect(voiceSideFeedL); widthGain.connect(voiceSideFeedR);
+    voiceSideFeedR.connect(voiceSideInvR);
+    voiceMidFeedL.connect(voiceMerger, 0, 0); voiceSideFeedL.connect(voiceMerger, 0, 0);
+    voiceMidFeedR.connect(voiceMerger, 0, 1); voiceSideInvR.connect(voiceMerger, 0, 1);
+
+    originalBus.connect(originalGain); originalGain.connect(sumBus);
+    instMerger.connect(instReconGain); instReconGain.connect(sumBus);
+    voiceMerger.connect(voiceReconGain); voiceReconGain.connect(sumBus);
+
+    sumBus.connect(compressor);
+    compressor.connect(analyserFreq);
+    compressor.connect(masterGain);
+    masterGain.connect(audioCtx.destination);
+
+    applyAudioParameters();
+    return audioCtx;
+  }
+
+  function applyAudioParameters() {
+    if (!audioCtx) return;
+    const mode = state.mode;
+    const spectralOn = isSpectralActive();
+    const s = state.maxIsolation ? 1.0 : state.strength;
+
+    let tOrig = 0, tInst = 0, tVoice = 0, tSpec = 0;
+    let instMid = 0, instSide = 0, bass = 0, voiceMid = 0, voiceSide = 0;
+
+    if (mode === 'original') {
+      tOrig = 1;
+    } else if (spectralOn) {
+      tSpec = 1;
+    } else if (mode === 'instrumental') {
+      tInst = 1;
+      const floorMid = state.maxIsolation ? 0.0005 : 0.004;
+      instMid = Math.max(floorMid, (1 - s * (state.maxIsolation ? 0.996 : 0.96)) * 0.1);
+      instSide = (state.maxIsolation ? 1.25 : 1.05) + s * 0.75;
+      bass = 0.72 + (1 - s) * 0.28;
+    } else {
+      tVoice = 1;
+      voiceMid = (state.maxIsolation ? 1.45 : 1.25) + s * 1.15;
+      voiceSide = state.maxIsolation ? 0 : Math.max(0, (1 - s) * 0.08);
+    }
+
+    const now = audioCtx.currentTime, ramp = 0.04;
+    const set = (p, v) => p.setTargetAtTime(v, now, ramp);
+
+    set(widthGain.gain, state.stereoWidth);
+    const lowCut = mode === 'voice' ? Math.min(600, state.lowCutHz + 55) : state.lowCutHz;
+    set(vocalHpfA.frequency, lowCut); set(vocalHpfB.frequency, lowCut);
+    set(vocalLpfA.frequency, state.highCutHz); set(vocalLpfB.frequency, state.highCutHz);
+    set(vocalFormantLow.frequency, Math.max(450, Math.min(850, lowCut * 2.1)));
+    set(vocalFormantLow.gain, mode === 'voice' ? 4.2 : -3.5 * s);
+    set(vocalFormantHigh.frequency, Math.max(1500, Math.min(3200, state.highCutHz * 0.56)));
+    set(vocalFormantHigh.gain, mode === 'voice' ? 5.2 : -4.5 * s);
+    set(vocalDeEssCut.frequency, Math.min(6800, Math.max(4200, state.highCutHz * 1.25)));
+    set(vocalDeEssCut.gain, mode === 'voice' ? -10 : -2.5);
+    set(instVocalNotch.gain, mode === 'instrumental' ? -13 * s : 0);
+
+    set(originalGain.gain, tOrig); set(instReconGain.gain, tInst); set(voiceReconGain.gain, tVoice);
+    set(spectralMasterGain.gain, tSpec);
+    STEM_KEYS.forEach((k) => set(stemGainNodes[k].gain, computeStemEffectiveGain(k)));
+
+    set(instMidFeedL.gain, instMid); set(instMidFeedR.gain, instMid);
+    set(instSideFeedL.gain, instSide); set(instSideFeedR.gain, instSide);
+    set(instBassGain.gain, bass);
+    set(voiceMidFeedL.gain, voiceMid); set(voiceMidFeedR.gain, voiceMid);
+    set(voiceSideFeedL.gain, voiceSide); set(voiceSideFeedR.gain, voiceSide);
+    set(masterGain.gain, state.volume);
+  }
+
+  // ---- playback ----
+  function stopStemSources() {
+    if (!stemSourceNodes) return;
+    STEM_KEYS.forEach((k) => {
+      const sn = stemSourceNodes[k];
+      if (!sn) return;
+      try { sn.onended = null; sn.stop(); } catch (e) { /* already stopped */ }
+      try { sn.disconnect(); } catch (e) { /* ignore */ }
+    });
+    stemSourceNodes = null;
+  }
+
+  function stopSourceNode() {
+    if (sourceNode) {
+      try { sourceNode.onended = null; sourceNode.stop(); } catch (e) { /* already stopped */ }
+      try { sourceNode.disconnect(); } catch (e) { /* ignore */ }
+      sourceNode = null;
+    }
+    stopStemSources();
+  }
+
+  function startStemSources(startSec) {
+    stopStemSources();
+    if (!audioCtx || !state.hasSpectralStems) return;
+    const next = {};
+    STEM_KEYS.forEach((k) => {
+      const buf = state.stemBuffers[k];
+      if (!buf) return;
+      const s = audioCtx.createBufferSource();
+      s.buffer = buf; s.loop = shouldLoop();
+      s.connect(stemGainNodes[k]);
+      s.start(0, Math.max(0, startSec));
+      next[k] = s;
+    });
+    stemSourceNodes = next;
+  }
+
+  async function playFrom(startSec) {
+    try {
+      showNotice('');
+      const ctx = ensureAudioContext();
+      if (ctx.state === 'suspended') await ctx.resume();
+      if (!audioBuffer) await prepareDemo(ctx);
+
+      stopSourceNode();
+      const clamped = Math.max(0, Math.min(startSec || 0, Math.max(0, audioBuffer.duration - 0.01)));
+      state.offset = clamped;
+      state.playStartCtxTime = ctx.currentTime - clamped;
+
+      const src = ctx.createBufferSource();
+      src.buffer = audioBuffer;
+      src.loop = shouldLoop();
+      src.connect(splitter);
+      src.onended = () => {
+        if (!shouldLoop() && state.isPlaying) {
+          const nxt = state.playlist.length ? pickNextIndex() : -1;
+          if (nxt !== -1) {
+            if (nxt === state.currentIndex) playFrom(0); else playTrackAt(nxt, 0);
+            return;
+          }
+          state.isPlaying = false;
+          state.offset = 0;
+          syncTransportUI();
+          updateTimelineUI(0);
+        }
+      };
+      src.start(0, clamped);
+      sourceNode = src;
+      startStemSources(clamped);
+
+      state.isPlaying = true;
+      applyAudioParameters();
+      syncTransportUI();
+    } catch (err) {
+      showNotice('Playback error: ' + (err && err.message ? err.message : 'Unable to start audio playback.'));
+    }
+  }
+
+  function resetStemState() {
+    cancelStemAnalysis();
+    state.hasSpectralStems = false;
+    state.vocalShare = null;
+    state.analysisPct = 0;
+    state.stemBuffers = { vocals: null, drums: null, bass: null, melodic: null };
+    dom.analyzeStemsBtn.textContent = 'Analyze Stems';
+  }
+
+  function applyLoadedBuffer(buf, title) {
+    pausePlayback();
+    audioBuffer = buf;
+    state.hasTrack = true;
+    state.trackTitle = title;
+    state.duration = buf.duration;
+    state.sampleRate = buf.sampleRate;
+    state.channelCount = buf.numberOfChannels;
+    state.offset = 0;
+    resetStemState();
+    updateTrackMetadataUI();
+    updateTimelineUI(0);
+  }
+
+  async function prepareDemo(ctx) {
+    applyLoadedBuffer(createDemoStereoBuffer(ctx), 'Demo Stereo Mix');
+  }
+
+  async function loadDemoMix() {
+    try {
+      showNotice('');
+      const ctx = ensureAudioContext();
+      clearPlaylist();
+      await prepareDemo(ctx);
+      syncModeUI();
+      await playFrom(0);
+      setView('player');
+      if (state.autoAnalyze) runSpectralStemAnalysis();
+    } catch (err) {
+      showNotice('Demo track error: ' + (err && err.message ? err.message : 'Unable to generate demo audio.'));
+    }
+  }
+
+  // ---- playlist ----
+  const AUDIO_EXT = /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|webm)$/i;
+  let loadToken = 0;
+
+  function isAudioFile(f) { return (f.type && f.type.indexOf('audio/') === 0) || AUDIO_EXT.test(f.name); }
+
+  function trackLabel(file) {
+    const rel = file.webkitRelativePath || file.name;
+    const parts = rel.split('/');
+    return (parts.length > 1 ? parts.slice(1).join(' / ') : rel).replace(AUDIO_EXT, '');
+  }
+
+  function renderPlaylist() {
+    const n = state.playlist.length;
+    if (!n) {
+      dom.playlistList.innerHTML = '<li class="text-[11px] text-slate-500 px-1 py-3 text-center">Nothing here yet — select a folder to start.</li>';
+      dom.playlistSummary.textContent = 'No songs loaded.';
+    } else {
+      dom.playlistList.innerHTML = state.playlist.map((f, i) => {
+        const active = i === state.currentIndex;
+        const mb = (f.size / (1024 * 1024)).toFixed(1);
+        return `<li><button type="button" data-index="${i}" class="playlist-item w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-xl border text-xs cursor-pointer transition-all ${
+          active ? 'bg-sky-500/15 border-sky-400/60 text-sky-200' : 'bg-surface border-slate-800 text-slate-300'
+        }">
+          <span class="w-5 shrink-0 text-right tabular-nums ${active ? 'text-sky-300' : 'text-slate-500'}">${active && state.isPlaying ? '&#9654;' : i + 1}</span>
+          <span class="flex-1 truncate">${escapeHtml(trackLabel(f))}</span>
+          <span class="shrink-0 tabular-nums text-slate-500 text-[10px]">${mb} MB</span>
+        </button></li>`;
+      }).join('');
+      dom.playlistSummary.textContent = state.currentIndex >= 0
+        ? `Track ${state.currentIndex + 1} of ${n} · plays on automatically`
+        : `${n} song${n === 1 ? '' : 's'} loaded`;
+    }
+    dom.prevBtn.disabled = false;
+    dom.nextBtn.disabled = !n;
+    updateTransportExtras();
+  }
+
+  function updateTransportExtras() {
+    dom.shuffleBtn.setAttribute('aria-pressed', String(state.shuffle));
+    dom.shuffleBtn.classList.toggle('text-sky-400', state.shuffle);
+    dom.shuffleBtn.classList.toggle('text-slate-400', !state.shuffle);
+    const rep = state.repeatMode;
+    dom.repeatBtn.classList.toggle('text-sky-400', rep !== 'off');
+    dom.repeatBtn.classList.toggle('text-slate-400', rep === 'off');
+    dom.repeatBadge.classList.toggle('hidden', rep !== 'one');
+    dom.repeatBtn.setAttribute('aria-label', rep === 'off' ? 'Repeat off' : rep === 'all' ? 'Repeat all' : 'Repeat one');
+    if (sourceNode) sourceNode.loop = shouldLoop();
+    if (stemSourceNodes) STEM_KEYS.forEach((k) => { if (stemSourceNodes[k]) stemSourceNodes[k].loop = shouldLoop(); });
+  }
+
+  function pickNextIndex() {
+    const n = state.playlist.length;
+    if (!n) return -1;
+    const repeatAll = state.repeatMode === 'all';
+    if (state.shuffle) {
+      let pool = [];
+      for (let i = 0; i < n; i++) if (!state.playedSet.has(i)) pool.push(i);
+      if (!pool.length) {
+        if (!repeatAll) return -1;
+        state.playedSet = new Set(state.currentIndex >= 0 ? [state.currentIndex] : []);
+        for (let i = 0; i < n; i++) if (!state.playedSet.has(i)) pool.push(i);
+        if (!pool.length) return state.currentIndex;
+      }
+      return pool[Math.floor(Math.random() * pool.length)];
+    }
+    const next = state.currentIndex + 1;
+    if (next < n) return next;
+    return repeatAll ? 0 : -1;
+  }
+
+  async function playTrackAt(index, failures) {
+    const file = state.playlist[index];
+    if (!file) return;
+    const token = ++loadToken;
+    try {
+      showNotice('');
+      const ctx = ensureAudioContext();
+      if (ctx.state === 'suspended') await ctx.resume();
+      dom.statusText.textContent = 'Loading...';
+      dom.statusDot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+
+      const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
+      if (token !== loadToken) return;
+
+      state.currentIndex = index;
+      state.playedSet.add(index);
+      state.history.push(index);
+      applyLoadedBuffer(decoded, trackLabel(file) || file.name || 'Uploaded Audio');
+      syncModeUI();
+      await playFrom(0);
+      renderPlaylist();
+      const cur = dom.playlistList.querySelector(`[data-index="${index}"]`);
+      if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+      if (state.autoAnalyze) runSpectralStemAnalysis();
+    } catch (err) {
+      if (token !== loadToken) return;
+      showNotice(`Could not decode "${file.name}": ` + (err && err.message ? err.message : 'Unsupported or corrupted format.') + (state.playlist.length > 1 ? ' Skipping to the next song.' : ''));
+      syncTransportUI();
+      const tries = (failures || 0) + 1;
+      if (state.playlist.length > 1 && tries < state.playlist.length) {
+        state.currentIndex = index;
+        state.playedSet.add(index);
+        const nxt = pickNextIndex();
+        if (nxt !== -1) playTrackAt(nxt, tries);
+      }
+    }
+  }
+
+  function nextTrack() {
+    if (!state.playlist.length) return;
+    let nxt = pickNextIndex();
+    if (nxt === -1) nxt = 0;
+    playTrackAt(nxt, 0);
+  }
+
+  function prevTrack() {
+    const n = state.playlist.length;
+    if (!n || (state.currentIndex >= 0 && getCurrentPlaybackTime() > 3)) {
+      if (state.isPlaying) playFrom(0); else { state.offset = 0; updateTimelineUI(0); }
+      return;
+    }
+    let idx;
+    if (state.shuffle && state.history.length > 1) { state.history.pop(); idx = state.history.pop(); }
+    else idx = state.currentIndex > 0 ? state.currentIndex - 1 : (state.repeatMode === 'all' ? n - 1 : 0);
+    playTrackAt(idx, 0);
+  }
+
+  function loadFiles(fileList) {
+    const list = Array.from(fileList || []).filter(isAudioFile);
+    if (!list.length) { showNotice('No audio files found (looking for MP3, WAV, OGG, M4A, FLAC, AAC, OPUS).'); return; }
+    list.sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, undefined, { numeric: true, sensitivity: 'base' }));
+    cancelStemAnalysis();
+    state.playlist = list;
+    state.currentIndex = -1;
+    state.playedSet = new Set();
+    state.history = [];
+    renderPlaylist();
+    playTrackAt(state.shuffle ? Math.floor(Math.random() * list.length) : 0, 0);
+    setView('player');
+  }
+
+  function clearPlaylist() {
+    loadToken++;
+    state.playlist = [];
+    state.currentIndex = -1;
+    state.playedSet = new Set();
+    state.history = [];
+    renderPlaylist();
+  }
+
+  // ---- UI sync ----
+  function updateTrackMetadataUI() {
+    dom.trackTitle.textContent = state.trackTitle;
+    dom.miniTitle.textContent = state.trackTitle;
+    dom.totalTimeText.textContent = formatTime(state.duration);
+    dom.trackSub.textContent = state.playlist.length > 1 && state.currentIndex >= 0
+      ? `Track ${state.currentIndex + 1} of ${state.playlist.length} · ${Math.round(state.sampleRate / 100) / 10} kHz`
+      : `${Math.round(state.sampleRate / 100) / 10} kHz · ${state.channelCount === 1 ? 'Mono' : 'Stereo'}`;
+    updateMediaSession();
+  }
+
+  let lastMiniPct = -1;
+  function updateTimelineUI(sec) {
+    const dur = state.duration || 0;
+    const c = Math.max(0, Math.min(sec, dur));
+    dom.currentTimeText.textContent = formatTime(c);
+    const v = dur > 0 ? Math.round((c / dur) * 1000) : 0;
+    if (!state.isSeeking) { dom.seekSlider.value = String(v); paintSlider(dom.seekSlider); }
+    const pct = dur > 0 ? Math.round((c / dur) * 1000) / 10 : 0;
+    if (pct !== lastMiniPct) { dom.miniProgress.style.width = pct + '%'; lastMiniPct = pct; }
+  }
+
+  function syncTransportUI() {
+    dom.playPauseText.textContent = state.isPlaying ? 'Pause' : 'Play';
+    dom.playIcon.classList.toggle('hidden', state.isPlaying);
+    dom.pauseIcon.classList.toggle('hidden', !state.isPlaying);
+    dom.miniPlayIcon.classList.toggle('hidden', state.isPlaying);
+    dom.miniPauseIcon.classList.toggle('hidden', !state.isPlaying);
+    if (state.isPlaying) {
+      dom.statusText.textContent = isSpectralActive() ? 'HQ Stems' : 'Playing';
+      dom.statusDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+    } else {
+      dom.statusText.textContent = state.hasTrack ? 'Paused' : 'Ready';
+      dom.statusDot.className = 'w-2 h-2 rounded-full bg-sky-400';
+    }
+    updateMediaSession();
+  }
+
+  const MUTE_ON = 'stem-mute-btn px-3 py-1.5 rounded-lg bg-rose-500/25 border border-rose-400/60 text-[11px] font-semibold text-rose-200 cursor-pointer';
+  const MUTE_OFF = 'stem-mute-btn px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-semibold text-slate-300 cursor-pointer';
+  const SOLO_ON = 'stem-solo-btn px-3 py-1.5 rounded-lg bg-amber-500/25 border border-amber-400/60 text-[11px] font-semibold text-amber-200 cursor-pointer';
+  const SOLO_OFF = 'stem-solo-btn px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-semibold text-amber-300 cursor-pointer';
+  const TOGGLE_ON = 'py-2.5 rounded-xl bg-sky-500/20 border border-sky-400/50 text-xs font-semibold text-sky-200 cursor-pointer';
+  const TOGGLE_OFF = 'py-2.5 rounded-xl bg-surfaceElevated border border-slate-700 text-xs font-semibold text-slate-400 cursor-pointer';
+
+  function updateEngineUI() {
+    const spectral = isSpectralActive();
+    let chip, chipCls, detail, badge, badgeCls;
+    if (state.mode === 'original') {
+      chip = 'Original mix'; chipCls = 'font-semibold text-slate-300'; detail = 'No processing';
+      badge = 'Bypassed'; badgeCls = 'bg-slate-500/15 text-slate-300 border-slate-500/30';
+    } else if (spectral) {
+      chip = 'HQ stems active'; chipCls = 'font-semibold text-emerald-300'; detail = 'Separated stems (neural or STFT masks)';
+      badge = 'HQ Stems'; badgeCls = 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40';
+    } else if (state.isAnalyzingStems) {
+      chip = `Analyzing HQ stems ${state.analysisPct}%`; chipCls = 'font-semibold text-amber-300'; detail = 'Live DSP preview playing meanwhile';
+      badge = 'Analyzing'; badgeCls = 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+    } else if (state.hasSpectralStems) {
+      chip = 'Live DSP preview'; chipCls = 'font-semibold text-sky-300'; detail = 'HQ stems ready — HQ is switched off';
+      badge = 'Live DSP'; badgeCls = 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+    } else {
+      chip = 'Live DSP preview'; chipCls = 'font-semibold text-sky-300';
+      detail = state.autoAnalyze ? 'HQ stems analyze automatically' : 'Tap Mixer → Analyze Stems for HQ';
+      badge = 'Live DSP'; badgeCls = 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+    }
+    dom.engineChip.textContent = chip; dom.engineChip.className = chipCls;
+    dom.engineDetail.textContent = detail;
+    dom.engineBadge.textContent = badge;
+    dom.engineBadge.className = 'text-[10px] px-2.5 py-0.5 rounded-full border font-medium ' + badgeCls;
+    dom.stemProgressBar.style.width = state.isAnalyzingStems ? state.analysisPct + '%' : (state.hasSpectralStems ? '100%' : '0%');
+
+    if (state.isAnalyzingStems) dom.stemAnalysisStatus.textContent = `Separating stems on this device: ${state.analysisPct}%`;
+    else if (state.hasSpectralStems) dom.stemAnalysisStatus.textContent = 'HQ stems ready. Use Mute / Solo / Level below to remix.';
+    dom.stemConfidenceReadout.textContent = state.hasSpectralStems && state.vocalShare != null
+      ? `Measured: vocal stem holds ${Math.round(state.vocalShare * 100)}% of the ${window.StemApp && window.StemApp.neuralReady() ? 'mix' : 'centre-channel'} energy`
+      : '';
+
+    dom.engineToggleBtn.setAttribute('aria-pressed', String(state.useSpectralEngine));
+    dom.engineToggleBtn.textContent = state.useSpectralEngine ? 'Use HQ: ON' : 'Use HQ: OFF';
+    dom.engineToggleBtn.className = state.useSpectralEngine ? TOGGLE_ON : TOGGLE_OFF;
+    dom.autoAnalyzeBtn.setAttribute('aria-pressed', String(state.autoAnalyze));
+    dom.autoAnalyzeBtn.textContent = state.autoAnalyze ? 'Auto-analyze: ON' : 'Auto-analyze: OFF';
+    dom.autoAnalyzeBtn.className = state.autoAnalyze ? TOGGLE_ON : TOGGLE_OFF;
+    dom.maxIsolationBtn.setAttribute('aria-pressed', String(state.maxIsolation));
+    dom.maxIsolationBtn.textContent = state.maxIsolation ? 'Max Isolation: ON' : 'Max Isolation: OFF';
+    dom.maxIsolationBtn.className = state.maxIsolation
+      ? 'py-2.5 rounded-xl bg-amber-500/25 border border-amber-400/60 text-xs font-semibold text-amber-200 cursor-pointer'
+      : 'py-2.5 rounded-xl bg-surfaceElevated border border-slate-700 text-xs font-semibold text-amber-300 cursor-pointer';
+
+    dom.stemMuteBtns.forEach((b) => { b.className = state.stemMix[b.dataset.stem].mute ? MUTE_ON : MUTE_OFF; b.textContent = 'Mute'; });
+    dom.stemSoloBtns.forEach((b) => { b.className = state.stemMix[b.dataset.stem].solo ? SOLO_ON : SOLO_OFF; b.textContent = 'Solo'; });
+  }
+
+  function syncModeUI() {
+    dom.modeBtns.forEach((b) => {
+      const sel = b.dataset.mode === state.mode;
+      b.className = 'mode-seg py-2.5 rounded-xl text-xs font-semibold cursor-pointer transition-all ' +
+        (sel ? 'bg-sky-500 text-slate-950 shadow-md shadow-sky-950/50' : 'text-slate-400');
+    });
+    dom.vizBadge.textContent = MODE_LABEL[state.mode] + (isSpectralActive() ? ' · HQ' : '');
+    dom.miniSub.textContent = MODE_LABEL[state.mode] + (isSpectralActive() ? ' · HQ' : '');
+    updateEngineUI();
+    applyAudioParameters();
+    syncTransportUI();
+  }
+
+  function syncControlsFromState() {
+    dom.strengthSlider.value = String(Math.round(state.strength * 100));
+    dom.strengthValue.textContent = `${Math.round(state.strength * 100)}%`;
+    dom.lowCutSlider.value = String(state.lowCutHz); dom.lowCutValue.textContent = `${state.lowCutHz} Hz`;
+    dom.highCutSlider.value = String(state.highCutHz); dom.highCutValue.textContent = `${state.highCutHz} Hz`;
+    dom.widthSlider.value = String(Math.round(state.stereoWidth * 100)); dom.widthValue.textContent = `${Math.round(state.stereoWidth * 100)}%`;
+    dom.volumeSlider.value = String(Math.round(state.volume * 100)); dom.volumeValue.textContent = `${Math.round(state.volume * 100)}%`;
+    document.querySelectorAll('.studio-slider').forEach(paintSlider);
+  }
+
+  function setView(name) {
+    state.view = name;
+    dom.views.forEach((v) => v.classList.toggle('hidden', v.dataset.view !== name));
+    dom.tabs.forEach((t) => {
+      const on = t.dataset.tab === name;
+      t.classList.toggle('text-sky-400', on);
+      t.classList.toggle('text-slate-500', !on);
+    });
+    dom.miniPlayer.classList.toggle('hidden', !(state.hasTrack && name !== 'player'));
+  }
+
+  function updateMediaSession() {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      if (window.MediaMetadata) {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: state.trackTitle, artist: 'Stem Player', album: MODE_LABEL[state.mode] });
+      }
+      navigator.mediaSession.playbackState = state.isPlaying ? 'playing' : 'paused';
+    } catch (e) { /* ignore */ }
+  }
+
+  function bindMediaSession() {
+    if (!('mediaSession' in navigator)) return;
+    const set = (a, h) => { try { navigator.mediaSession.setActionHandler(a, h); } catch (e) { /* unsupported */ } };
+    set('play', togglePlay); set('pause', togglePlay);
+    set('previoustrack', prevTrack); set('nexttrack', nextTrack);
+    set('seekto', (d) => { if (d && typeof d.seekTime === 'number') seekTo(d.seekTime); });
+  }
+
+  function togglePlay() {
+    if (state.isPlaying) pausePlayback();
+    else if (state.playlist.length && state.currentIndex < 0) playTrackAt(state.shuffle ? Math.floor(Math.random() * state.playlist.length) : 0, 0);
+    else playFrom(state.offset);
+  }
+
+  function seekTo(sec) {
+    state.offset = sec;
+    if (state.isPlaying) playFrom(sec); else updateTimelineUI(sec);
+  }
+
+  function bindEvents() {
+    dom.tabs.forEach((t) => t.addEventListener('click', () => setView(t.dataset.tab)));
+    dom.miniOpenBtn.addEventListener('click', () => setView('player'));
+    dom.miniPlayBtn.addEventListener('click', togglePlay);
+    dom.miniNextBtn.addEventListener('click', nextTrack);
+
+    dom.folderBtn.addEventListener('click', () => dom.folderInput.click());
+    dom.filesBtn.addEventListener('click', () => dom.audioFileInput.click());
+    dom.demoBtn.addEventListener('click', loadDemoMix);
+    dom.folderInput.addEventListener('change', (e) => { loadFiles(e.target.files); e.target.value = ''; });
+    dom.audioFileInput.addEventListener('change', (e) => { loadFiles(e.target.files); e.target.value = ''; });
+
+    dom.dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dom.dropZone.classList.add('border-sky-400', 'bg-sky-500/10'); });
+    dom.dropZone.addEventListener('dragleave', () => dom.dropZone.classList.remove('border-sky-400', 'bg-sky-500/10'));
+    dom.dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dom.dropZone.classList.remove('border-sky-400', 'bg-sky-500/10');
+      loadFiles(e.dataTransfer && e.dataTransfer.files);
+    });
+
+    dom.playlistList.addEventListener('click', (e) => {
+      const btn = e.target.closest('.playlist-item');
+      if (!btn) return;
+      const idx = parseInt(btn.dataset.index, 10);
+      if (!Number.isNaN(idx)) { playTrackAt(idx, 0); setView('player'); }
+    });
+    dom.clearPlaylistBtn.addEventListener('click', () => { clearPlaylist(); stopPlayback(); });
+
+    dom.modeBtns.forEach((b) => b.addEventListener('click', () => { state.mode = b.dataset.mode; syncModeUI(); }));
+
+    dom.playPauseBtn.addEventListener('click', togglePlay);
+    dom.prevBtn.addEventListener('click', prevTrack);
+    dom.nextBtn.addEventListener('click', nextTrack);
+    dom.shuffleBtn.addEventListener('click', () => {
+      state.shuffle = !state.shuffle;
+      state.playedSet = new Set(state.currentIndex >= 0 ? [state.currentIndex] : []);
+      updateTransportExtras();
+    });
+    dom.repeatBtn.addEventListener('click', () => {
+      state.repeatMode = state.repeatMode === 'off' ? 'all' : (state.repeatMode === 'all' ? 'one' : 'off');
+      updateTransportExtras();
+    });
+
+    dom.seekSlider.addEventListener('pointerdown', () => { state.isSeeking = true; });
+    dom.seekSlider.addEventListener('pointerup', () => { state.isSeeking = false; });
+    dom.seekSlider.addEventListener('input', (e) => {
+      paintSlider(dom.seekSlider);
+      updateTimelineUI((parseFloat(e.target.value) / 1000) * (state.duration || 0));
+    });
+    dom.seekSlider.addEventListener('change', (e) => {
+      state.isSeeking = false;
+      seekTo((parseFloat(e.target.value) / 1000) * (state.duration || 0));
+    });
+
+    dom.volumeSlider.addEventListener('input', (e) => {
+      const v = parseInt(e.target.value, 10);
+      state.volume = v / 100; dom.volumeValue.textContent = `${v}%`;
+      paintSlider(dom.volumeSlider); applyAudioParameters();
+    });
+
+    dom.analyzeStemsBtn.addEventListener('click', runSpectralStemAnalysis);
+    dom.engineToggleBtn.addEventListener('click', () => {
+      state.useSpectralEngine = !state.useSpectralEngine;
+      if (state.useSpectralEngine && !state.hasSpectralStems && !state.isAnalyzingStems && state.hasTrack) runSpectralStemAnalysis();
+      syncModeUI();
+    });
+    dom.autoAnalyzeBtn.addEventListener('click', () => {
+      state.autoAnalyze = !state.autoAnalyze;
+      if (state.autoAnalyze && !state.hasSpectralStems && !state.isAnalyzingStems && state.hasTrack) runSpectralStemAnalysis();
+      updateEngineUI();
+    });
+    dom.maxIsolationBtn.addEventListener('click', () => {
+      state.maxIsolation = !state.maxIsolation;
+      if (state.hasTrack && state.autoAnalyze) runSpectralStemAnalysis();
+      else if (state.hasSpectralStems) dom.stemAnalysisStatus.textContent = 'Isolation profile changed — tap Re-Analyze to rebuild the stems.';
+      syncModeUI();
+    });
+
+    dom.stemMuteBtns.forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.stem;
+      state.stemMix[k].mute = !state.stemMix[k].mute;
+      if (state.stemMix[k].mute) state.stemMix[k].solo = false;
+      updateEngineUI(); applyAudioParameters();
+    }));
+    dom.stemSoloBtns.forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.stem, next = !state.stemMix[k].solo;
+      STEM_KEYS.forEach((s) => { state.stemMix[s].solo = false; });
+      state.stemMix[k].solo = next;
+      if (next) state.stemMix[k].mute = false;
+      updateEngineUI(); applyAudioParameters();
+    }));
+    dom.stemVolSliders.forEach((sl) => sl.addEventListener('input', (e) => {
+      const k = sl.dataset.stem, pct = parseInt(e.target.value, 10);
+      state.stemMix[k].volume = pct / 100;
+      $(`stemVolLabel-${k}`).textContent = `${pct}%`;
+      paintSlider(sl); applyAudioParameters();
+    }));
+
+    const bindSlider = (el, apply) => el.addEventListener('input', (e) => { apply(parseInt(e.target.value, 10)); paintSlider(el); applyAudioParameters(); });
+    bindSlider(dom.strengthSlider, (v) => { state.strength = v / 100; dom.strengthValue.textContent = `${v}%`; });
+    bindSlider(dom.lowCutSlider, (v) => { state.lowCutHz = v; dom.lowCutValue.textContent = `${v} Hz`; });
+    bindSlider(dom.highCutSlider, (v) => { state.highCutHz = v; dom.highCutValue.textContent = `${v} Hz`; });
+    bindSlider(dom.widthSlider, (v) => { state.stereoWidth = v / 100; dom.widthValue.textContent = `${v}%`; });
+
+    const PRESETS = {
+      'karaoke':        { mode: 'instrumental', strength: 1.0,  lowCutHz: 250, highCutHz: 3800, stereoWidth: 1.25 },
+      'vocal-focus':    { mode: 'voice',        strength: 0.96, lowCutHz: 320, highCutHz: 3400, stereoWidth: 0.95 },
+      'acapella-ultra': { mode: 'voice',        strength: 1.0,  lowCutHz: 380, highCutHz: 3000, stereoWidth: 0.9 },
+      'podcast':        { mode: 'voice',        strength: 0.88, lowCutHz: 240, highCutHz: 4200, stereoWidth: 1.0 }
+    };
+    dom.presetBtns.forEach((b) => b.addEventListener('click', () => {
+      const p = PRESETS[b.dataset.preset];
+      if (!p) return;
+      Object.assign(state, p);
+      syncControlsFromState(); syncModeUI();
+    }));
+    dom.resetDspBtn.addEventListener('click', () => {
+      Object.assign(state, { strength: 0.96, lowCutHz: 260, highCutHz: 3800, stereoWidth: 1.15, volume: 0.85, maxIsolation: false });
+      STEM_KEYS.forEach((k) => {
+        state.stemMix[k] = { volume: 1, mute: false, solo: false };
+        const sl = document.querySelector(`.stem-vol-slider[data-stem="${k}"]`);
+        if (sl) sl.value = '100';
+        $(`stemVolLabel-${k}`).textContent = '100%';
+      });
+      syncControlsFromState(); syncModeUI();
+    });
+  }
+
+  function resizeCanvas(canvas) {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    if (rect.width < 10) return null;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.floor(rect.width * dpr), h = Math.floor(rect.height * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    return { ctx: canvas.getContext('2d'), w, h };
+  }
+
+  function drawVisualizer(ts) {
+    if (state.isPlaying && !state.isSeeking) updateTimelineUI(getCurrentPlaybackTime());
+    if (state.view !== 'player') return;
+    const c = resizeCanvas(dom.vizCanvas);
+    if (!c) return;
+    const { ctx, w, h } = c;
+    const live = !!(audioCtx && analyserFreq && state.isPlaying);
+    if (live) analyserFreq.getByteFrequencyData(freqData);
+
+    ctx.clearRect(0, 0, w, h);
+    const bars = 40, gap = w * 0.008, bw = (w - gap * (bars + 1)) / bars;
+    const usable = freqData ? Math.floor(freqData.length * 0.7) : 1;
+    const t = (ts || 0) / 1000;
+    const grad = ctx.createLinearGradient(0, h, 0, 0);
+    grad.addColorStop(0, 'rgba(56,189,248,0.95)');
+    grad.addColorStop(0.55, 'rgba(129,140,248,0.9)');
+    grad.addColorStop(1, 'rgba(52,211,153,0.9)');
+    ctx.fillStyle = grad;
+    for (let i = 0; i < bars; i++) {
+      let v;
+      if (live) {
+        const idx = Math.min(usable - 1, Math.floor(Math.pow(i / bars, 1.7) * usable));
+        v = freqData[idx] / 255;
+      } else {
+        v = 0.06 + 0.04 * (1 + Math.sin(t * 1.4 + i * 0.5));
+      }
+      const bh = Math.max(h * 0.02, v * h * 0.82);
+      const x = gap + i * (bw + gap);
+      const r = Math.min(bw / 2, 8);
+      const y = h * 0.92 - bh;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x, y, bw, bh, r); else ctx.rect(x, y, bw, bh);
+      ctx.fill();
+    }
+  }
+
+  function renderLoop(ts) {
+    drawVisualizer(ts);
+    state.animFrameId = requestAnimationFrame(renderLoop);
+  }
+
+  function init() {
+    buildStemStrips();
+    bindEvents();
+    bindMediaSession();
+    syncControlsFromState();
+    updateTrackMetadataUI();
+    updateTimelineUI(0);
+    renderPlaylist();
+    setView('library');
+    syncModeUI();
+    state.animFrameId = requestAnimationFrame(renderLoop);
+    window.addEventListener('beforeunload', () => {
+      if (activeWorker) disposeWorker(activeWorker);
+      if (state.animFrameId) cancelAnimationFrame(state.animFrameId);
+    });
+  }
+
+  // bridge used by the neural engine
+  window.StemApp = {
+    ctx: () => ensureAudioContext(), buffer: () => audioBuffer,
+    neuralReady: () => false, neuralRun: () => {},
+    progress(p) { state.isAnalyzingStems = true; state.analysisPct = p; dom.analyzeStemsBtn.disabled = true; dom.analyzeStemsBtn.textContent = 'Analyzing...'; updateEngineUI(); },
+    fail() { state.isAnalyzingStems = false; state.analysisPct = 0; dom.analyzeStemsBtn.disabled = false; dom.analyzeStemsBtn.textContent = 'Analyze Stems'; syncModeUI(); },
+    finish(st, share) {
+      state.stemBuffers = { vocals: st.vocals, drums: null, bass: null, melodic: st.music };
+      state.vocalShare = share; state.hasSpectralStems = true; state.isAnalyzingStems = false; state.analysisPct = 100;
+      dom.analyzeStemsBtn.disabled = false; dom.analyzeStemsBtn.textContent = 'Re-Analyze';
+      if (state.isPlaying) startStemSources(getCurrentPlaybackTime());
+      syncModeUI();
+    }
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();
+</script>
+<script>
+/* Neural stem engine for Stem Player — runs an MDX-Net .onnx model in the browser (onnxruntime-web). */
+(function () {
+  'use strict';
+  const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.1/dist/';
+  const SR = 44100, HOP = 1024;
+  let NF = 0, NB = 0, M = 0, RR = 1, rev, cM, sM, cN, sN, subR, subI, win;
+
+  // FFT of any size N = (power of two) x (small odd factor), e.g. 5120, 6144, 7680
+  function setFFT(n) {
+    if (n === NF) return;
+    NF = n; NB = n / 2 + 1;
+    let odd = n; while (odd % 2 === 0) odd /= 2;
+    RR = odd; M = n / odd;
+    if (M < 2 || (M & (M - 1)) !== 0) throw new Error('n_fft ' + n + ' not supported');
+    const lg = Math.round(Math.log2(M));
+    rev = new Uint32Array(M);
+    for (let i = 0; i < M; i++) { let r = 0, x = i; for (let b = 0; b < lg; b++) { r = (r << 1) | (x & 1); x >>= 1; } rev[i] = r; }
+    cM = new Float32Array(M / 2); sM = new Float32Array(M / 2);
+    for (let i = 0; i < M / 2; i++) { cM[i] = Math.cos(2 * Math.PI * i / M); sM[i] = Math.sin(2 * Math.PI * i / M); }
+    cN = new Float32Array(NF); sN = new Float32Array(NF);
+    for (let i = 0; i < NF; i++) { cN[i] = Math.cos(2 * Math.PI * i / NF); sN[i] = Math.sin(2 * Math.PI * i / NF); }
+    subR = []; subI = [];
+    for (let r = 0; r < RR; r++) { subR.push(new Float32Array(M)); subI.push(new Float32Array(M)); }
+    win = new Float32Array(NF);
+    for (let i = 0; i < NF; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / NF);
+  }
+
+  function fftM(re, im) {
+    for (let i = 0; i < M; i++) { const j = rev[i]; if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let size = 2; size <= M; size <<= 1) {
+      const half = size >> 1, step = M / size;
+      for (let i = 0; i < M; i += size) {
+        for (let j = 0, k = 0; j < half; j++, k += step) {
+          const wr = cM[k], wi = -sM[k], a = i + j, b = a + half;
+          const xr = re[b] * wr - im[b] * wi, xi = re[b] * wi + im[b] * wr;
+          re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+        }
+      }
+    }
+  }
+  function fftN(xr, xi, oR, oI) {
+    for (let r = 0; r < RR; r++) {
+      const R = subR[r], I = subI[r];
+      for (let m = 0; m < M; m++) { R[m] = xr[RR * m + r]; I[m] = xi[RR * m + r]; }
+      fftM(R, I);
+    }
+    for (let q = 0; q < RR; q++) for (let k = 0; k < M; k++) {
+      const idx = k + q * M; let sr = subR[0][k], si = subI[0][k];
+      for (let r = 1; r < RR; r++) {
+        const j = (r * idx) % NF, c = cN[j], s = -sN[j];
+        sr += subR[r][k] * c - subI[r][k] * s; si += subR[r][k] * s + subI[r][k] * c;
+      }
+      oR[idx] = sr; oI[idx] = si;
+    }
+  }
+
+  // ---------- model / runtime ----------
+  let ort = null, session = null, modelBytes = null, onGpu = false;
+  const cfg = { dimF: 3072, dimT: 256, nFft: 7680, type: 'vocals' };
+  let ui = {};
+
+  function say(t, bad) { if (ui.msg) { ui.msg.textContent = t; ui.msg.className = 'text-[11px] mt-2 leading-relaxed ' + (bad ? 'text-rose-300' : 'text-slate-400'); } }
+  function badge(t, ok) { if (ui.badge) { ui.badge.textContent = t; ui.badge.className = 'text-[10px] px-2.5 py-0.5 rounded-full border font-medium ' + (ok ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-500/15 text-slate-300 border-slate-500/30'); } }
+
+  function loadOrt(file) {
+    return new Promise((res, rej) => {
+      try { window.ort = undefined; } catch (e) { /* ignore */ }
+      const s = document.createElement('script');
+      s.src = ORT_BASE + file;
+      s.onload = () => (window.ort ? res(window.ort) : rej(new Error(file + ' loaded but ort is missing')));
+      s.onerror = () => rej(new Error('Could not load ' + file + ' (internet / blocked?)'));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function createSession(bytes, providers) {
+    ort.env.wasm.wasmPaths = ORT_BASE;
+    ort.env.wasm.numThreads = 1;   // no Web Workers: works inside sandboxed previews
+    ort.env.wasm.proxy = false;
+    session = await ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: providers });
+    onGpu = providers[0] === 'webgpu';
+  }
+
+  async function installModel(bytes, label) {
+    modelBytes = bytes; session = null;
+    const errs = [];
+    const attempts = [['ort.webgpu.min.js', ['webgpu', 'wasm']], ['ort.min.js', ['wasm']]];
+    for (const [file, prov] of attempts) {
+      try {
+        say('Starting engine (' + file + ')…');
+        ort = await loadOrt(file);
+        await createSession(bytes, prov);
+        break;
+      } catch (e) { session = null; errs.push(file + ': ' + (e && e.message ? e.message : e)); console.error(e); }
+    }
+    if (!session) throw new Error(errs.join('  ||  '));
+    badge('Model ready', true);
+    say(`Loaded: ${label} · ${onGpu ? 'WebGPU (fast)' : 'CPU/WASM (slow, be patient)'}. New songs now use the neural engine.`);
+    if (ui.run) ui.run.disabled = false;
+  }
+
+  async function fetchModel(url) {
+    let cache = null;
+    try { cache = await caches.open('stem-models'); const hit = await cache.match(url); if (hit) return await hit.arrayBuffer(); } catch (e) { cache = null; }
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error('Download failed (' + resp.status + ')');
+    const total = +resp.headers.get('content-length') || 0, reader = resp.body.getReader(), parts = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value); got += value.length;
+      say(`Downloading model… ${(got / 1048576).toFixed(0)}${total ? ' / ' + (total / 1048576).toFixed(0) : ''} MB`);
+    }
+    const out = new Uint8Array(got); let o = 0;
+    parts.forEach((p) => { out.set(p, o); o += p.length; });
+    try { if (cache) await cache.put(url, new Response(out.buffer.slice(0))); } catch (e) { /* too big / unsupported */ }
+    return out.buffer;
+  }
+
+  async function runModel(inp) {
+    const feeds = {}; feeds[session.inputNames[0]] = new ort.Tensor('float32', inp, [1, 4, cfg.dimF, cfg.dimT]);
+    try {
+      const res = await session.run(feeds);
+      return res[session.outputNames[0]].data;
+    } catch (e) {
+      if (onGpu) { await createSession(modelBytes, ['wasm']); say('WebGPU failed, switched to CPU.'); return runModel(inp); }
+      throw e;
+    }
+  }
+
+  async function toStereo44k(buf) {
+    let L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
+    if (buf.sampleRate === SR) return [new Float32Array(L), new Float32Array(R)];
+    const len = Math.ceil(buf.length * SR / buf.sampleRate);
+    const off = new OfflineAudioContext(2, len, SR), s = off.createBufferSource();
+    const tmp = off.createBuffer(2, buf.length, buf.sampleRate);
+    tmp.copyToChannel(L, 0); tmp.copyToChannel(R, 1);
+    s.buffer = tmp; s.connect(off.destination); s.start();
+    const r = await off.startRendering();
+    return [new Float32Array(r.getChannelData(0)), new Float32Array(r.getChannelData(1))];
+  }
+
+  // ---------- separation ----------
+  let running = false;
+  async function separate() {
+    const App = window.StemApp, src = App.buffer();
+    if (!src || !session) return;
+    running = true;
+    const { dimF, dimT, type } = cfg;
+    try {
+      setFFT(cfg.nFft);
+      if (dimF > NB) throw new Error('dim_f (' + dimF + ') is larger than n_fft/2+1 (' + NB + ') — wrong preset?');
+      App.progress(1);
+      const [L, R] = await toStereo44k(src), n = L.length;
+      const C = HOP * (dimT - 1), step = Math.round(C * 0.8);
+      const vL = new Float32Array(n), vR = new Float32Array(n), ws = new Float32Array(n);
+      const cw = new Float32Array(C);
+      for (let i = 0; i < C; i++) { const s = Math.sin(Math.PI * i / C); cw[i] = s * s; }
+      const inp = new Float32Array(4 * dimF * dimT);
+      const xr = new Float32Array(NF), xi = new Float32Array(NF), zr = new Float32Array(NF), zi = new Float32Array(NF);
+      const ol = new Float32Array(C + NF), or_ = new Float32Array(C + NF), wl = new Float32Array(C + NF);
+      const total = Math.ceil((n + step) / step); let done = 0;
+
+      for (let s0 = -step; s0 < n; s0 += step) {
+        if (App.buffer() !== src) { running = false; return; }   // track changed: abandon
+        // STFT (stereo packed as re=L, im=R)
+        for (let f = 0; f < dimT; f++) {
+          const st = s0 + f * HOP - NF / 2;
+          for (let i = 0; i < NF; i++) {
+            const idx = st + i;
+            if (idx < 0 || idx >= n) { xr[i] = 0; xi[i] = 0; } else { xr[i] = L[idx] * win[i]; xi[i] = R[idx] * win[i]; }
+          }
+          fftN(xr, xi, zr, zi);
+          for (let k = 0; k < dimF; k++) {
+            const j = (NF - k) % NF, a = zr[k], b = zi[k], c = zr[j], d = zi[j], o = k * dimT + f;
+            inp[o] = (a + c) * 0.5;                       // L re
+            inp[dimF * dimT + o] = (b - d) * 0.5;         // L im
+            inp[2 * dimF * dimT + o] = (b + d) * 0.5;     // R re
+            inp[3 * dimF * dimT + o] = (c - a) * 0.5;     // R im
+          }
+        }
+        const out = await runModel(inp);
+        // ISTFT
+        ol.fill(0); or_.fill(0); wl.fill(0);
+        const P = dimF * dimT;
+        for (let f = 0; f < dimT; f++) {
+          for (let k = 0; k < NB; k++) {
+            let lr = 0, li = 0, rr = 0, ri = 0;
+            if (k < dimF) { const o = k * dimT + f; lr = out[o]; li = out[P + o]; rr = out[2 * P + o]; ri = out[3 * P + o]; }
+            zr[k] = lr - ri; zi[k] = li + rr;
+          }
+          for (let k = NB; k < NF; k++) {
+            const j = NF - k; let lr = 0, li = 0, rr = 0, ri = 0;
+            if (j < dimF) { const o = j * dimT + f; lr = out[o]; li = out[P + o]; rr = out[2 * P + o]; ri = out[3 * P + o]; }
+            zr[k] = lr + ri; zi[k] = rr - li;
+          }
+          fftN(zi, zr, xr, xi);                            // inverse via swap trick
+          const base = f * HOP;
+          for (let i = 0; i < NF; i++) {
+            const w = win[i];
+            ol[base + i] += (xi[i] / NF) * w; or_[base + i] += (xr[i] / NF) * w; wl[base + i] += w * w;
+          }
+        }
+        for (let t = 0; t < C; t++) {
+          const g = s0 + t; if (g < 0 || g >= n) continue;
+          const p = t + NF / 2, w = wl[p] > 1e-6 ? 1 / wl[p] : 0;
+          vL[g] += ol[p] * w * cw[t]; vR[g] += or_[p] * w * cw[t]; ws[g] += cw[t];
+        }
+        done++;
+        App.progress(Math.min(99, Math.round(done / total * 100)));
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      if (App.buffer() !== src) { running = false; return; }
+
+      const ctx = App.ctx(), vocals = ctx.createBuffer(2, n, SR), music = ctx.createBuffer(2, n, SR);
+      const vl = vocals.getChannelData(0), vr = vocals.getChannelData(1), ml = music.getChannelData(0), mr = music.getChannelData(1);
+      let eV = 0, eM = 0;
+      for (let i = 0; i < n; i++) {
+        const g = ws[i] > 1e-4 ? 1 / ws[i] : 0;
+        let a = vL[i] * g, b = vR[i] * g;
+        if (type === 'instrumental') { a = L[i] - a; b = R[i] - b; }   // model gave music, vocals = mix - music
+        vl[i] = a; vr[i] = b; ml[i] = L[i] - a; mr[i] = R[i] - b;
+        eV += a * a + b * b; eM += L[i] * L[i] + R[i] * R[i];
+      }
+      running = false;
+      App.finish({ vocals, music }, eM > 0 ? Math.min(1, eV / eM) : 0);
+      say('Neural separation done. Use Music Only / Vocals Only in the Player.');
+    } catch (err) {
+      running = false;
+      App.fail();
+      say('Neural error: ' + (err && err.message ? err.message : err) + ' — if it mentions dims/shape, change dim_f / dim_t to match the model.', true);
+    }
+  }
+
+  // ---------- UI ----------
+  function buildUI() {
+    const mixer = document.querySelector('[data-view="mixer"]');
+    if (!mixer || document.getElementById('neuralCard')) return;
+    const inp = 'w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-slate-200';
+    const btn = 'py-2.5 rounded-xl bg-surfaceElevated border border-slate-700 text-xs font-semibold text-emerald-300 cursor-pointer';
+    const card = document.createElement('div');
+    card.id = 'neuralCard';
+    card.className = 'rounded-3xl bg-surface border border-emerald-500/30 p-4 mb-3';
+    card.innerHTML = `
+      <div class="flex items-center justify-between"><h2 class="text-sm font-semibold text-white">Neural Engine (AI)</h2><span id="nBadge"></span></div>
+      <p class="text-[11px] text-slate-400 mt-1.5 leading-relaxed">Load an MDX-Net <b>.onnx</b> vocal model once (cached after the first download). Much cleaner than the DSP engine.</p>
+      <input id="nUrl" type="text" placeholder="Model URL (.onnx)" class="${inp} mt-3" />
+      <div class="grid grid-cols-2 gap-2 mt-2"><button id="nFileBtn" type="button" class="${btn}">Pick .onnx file</button><button id="nLoadBtn" type="button" class="${btn}">Load from URL</button></div>
+      <input id="nFile" type="file" accept=".onnx" class="hidden" />
+      <div class="grid grid-cols-3 gap-2 mt-2">
+        <select id="nPreset" class="${inp} col-span-3"><option value="">Model preset…</option><option value="voc">UVR-MDX-NET-Voc_FT (vocals)</option><option value="hq3">UVR-MDX-NET-Inst_HQ_3 (music)</option><option value="kara">UVR_MDXNET_KARA_2 (karaoke)</option></select>
+        <select id="nType" class="${inp} col-span-3"><option value="vocals">Model output = vocals</option><option value="instrumental">Model output = music</option></select>
+        <input id="nDimF" type="number" class="${inp}" title="dim_f" placeholder="dim_f" />
+        <input id="nDimT" type="number" class="${inp}" title="dim_t" placeholder="dim_t" />
+        <input id="nFft" type="number" class="${inp}" title="n_fft" placeholder="n_fft" />
+      </div>
+      <p class="text-[10px] text-slate-500 mt-1">Pick the preset that matches the model file. Fields: dim_f · dim_t (frames, e.g. 256) · n_fft.</p>
+      <button id="nRunBtn" type="button" disabled class="w-full mt-3 py-2.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold cursor-pointer">Run Neural Separation</button>
+      <p id="nMsg"></p>`;
+    mixer.insertBefore(card, mixer.firstChild);
+    const g = (id) => document.getElementById(id);
+    ui = { badge: g('nBadge'), msg: g('nMsg'), run: g('nRunBtn') };
+    try { const s = JSON.parse(localStorage.getItem('stemNeuralCfg') || '{}'); Object.assign(cfg, s.cfg || {}); g('nUrl').value = s.url || ''; } catch (e) { /* ignore */ }
+    g('nType').value = cfg.type; g('nDimF').value = cfg.dimF; g('nDimT').value = cfg.dimT; g('nFft').value = cfg.nFft;
+    badge('No model', false); say('No model loaded yet.');
+    const save = () => {
+      cfg.type = g('nType').value; cfg.dimF = parseInt(g('nDimF').value, 10) || 3072; cfg.dimT = parseInt(g('nDimT').value, 10) || 256; cfg.nFft = parseInt(g('nFft').value, 10) || 7680;
+      try { localStorage.setItem('stemNeuralCfg', JSON.stringify({ cfg, url: g('nUrl').value })); } catch (e) { /* ignore */ }
+    };
+    const PRE = { voc: ['vocals', 3072, 256, 7680], hq3: ['instrumental', 3072, 256, 6144], kara: ['instrumental', 2048, 256, 5120] };
+    g('nPreset').addEventListener('change', (e) => {
+      const p = PRE[e.target.value]; if (!p) return;
+      g('nType').value = p[0]; g('nDimF').value = p[1]; g('nDimT').value = p[2]; g('nFft').value = p[3]; save();
+    });
+    ['nType', 'nDimF', 'nDimT', 'nFft', 'nUrl'].forEach((id) => g(id).addEventListener('change', save));
+    g('nFileBtn').addEventListener('click', () => g('nFile').click());
+    g('nFile').addEventListener('change', async (e) => {
+      const f = e.target.files[0]; if (!f) return; save();
+      try { say('Reading model…'); await installModel(await f.arrayBuffer(), f.name); } catch (err) { say('Model error: ' + err.message, true); }
+      e.target.value = '';
+    });
+    g('nLoadBtn').addEventListener('click', async () => {
+      const url = g('nUrl').value.trim(); if (!url) { say('Paste a model URL first.', true); return; } save();
+      try { await installModel(await fetchModel(url), url.split('/').pop()); } catch (err) { say('Model error: ' + err.message + ' (CORS/URL?) — you can also download the file and use "Pick .onnx file".', true); }
+    });
+    ui.run.addEventListener('click', () => { save(); separate(); });
+  }
+
+  function setup() {
+    const App = window.StemApp;
+    App.neuralReady = () => !!session;
+    App.neuralRun = separate;
+    App.__test = { setSession(s, c) { session = s; ort = { Tensor: function (t, d, s2) { this.data = d; } }; Object.assign(cfg, c || {}); } };
+    if (typeof document !== 'undefined' && document.getElementById) buildUI();
+  }
+  function boot() { if (window.StemApp) setup(); else setTimeout(boot, 50); }
+  boot();
+})();
+</script>
+<script src="addon.js"></script>
+</body>
+</html>
