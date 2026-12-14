@@ -27,8 +27,31 @@ jobs:
           # put libraries inside the app so it works offline
           curl -fsSL https://cdn.tailwindcss.com/3.4.17 -o $P/assets/tailwind.js
           sed -i 's#https://cdn.tailwindcss.com#tailwind.js#; s#https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.1/dist/#https://appassets.androidplatform.net/assets/ort/#' $P/assets/index.html
-          npm pack onnxruntime-web@1.17.1 && tar xzf onnxruntime-web-1.17.1.tgz
-          cp package/dist/ort.min.js package/dist/ort.webgpu.min.js package/dist/*.wasm $P/assets/ort/
+          cat > $P/assets/ort/ort.min.js <<'EOF'
+          (() => {
+            let pending, queue = Promise.resolve();
+            native.onmessage = (e) => {
+              const p = pending; pending = null;
+              if (typeof e.data === 'string' && e.data.startsWith('err:')) p.no(new Error(e.data.slice(4)));
+              else p.ok(e.data);
+            };
+            const call = (cmd, buf) => (queue = queue.catch(() => {}).then(() => new Promise((ok, no) => {
+              pending = { ok, no }; native.postMessage(cmd); native.postMessage(buf);
+            })));
+            window.ort = {
+              env: { wasm: {} },
+              Tensor: function (type, data, dims) { this.data = data; this.dims = dims; },
+              InferenceSession: { create: async (bytes) => {
+                await call('model', bytes.slice().buffer);
+                return { inputNames: ['x'], outputNames: ['y'], run: async ({ x }) =>
+                  ({ y: { data: new Float32Array(await call('run:' + x.dims.join(','), x.data.slice().buffer)) } }) };
+              } }
+            };
+          })();
+          EOF
+          cp $P/assets/ort/ort.min.js $P/assets/ort/ort.webgpu.min.js
+          # keep the screen responsive during analysis
+          sed -i 's/for (let f = 0; f < dimT; f++) {/& if (f % 16 === 0) await new Promise((r) => setTimeout(r));/; s/step = C >> 1;/step = Math.round(C * 0.8);/; s/WebGPU (fast)/Native engine (fast)/' $P/assets/index.html
 
           cat > android/settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
@@ -41,11 +64,11 @@ jobs:
           android {
             namespace 'com.stem.player'
             compileSdk 34
-            defaultConfig { applicationId 'com.stem.player'; minSdk 26; targetSdk 34; versionCode ${{ github.run_number }}; versionName '1.0' }
+            defaultConfig { applicationId 'com.stem.player'; minSdk 26; targetSdk 34; versionCode ${{ github.run_number }}; versionName '1.1'; ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' } }
             signingConfigs { mine { storeFile file('../../app.keystore'); storePassword 'stemplayer'; keyAlias 'stem'; keyPassword 'stemplayer' } }
             buildTypes { debug { signingConfig signingConfigs.mine } }
           }
-          dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0'; implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.19.2' }
           EOF
           cat > $P/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -66,9 +89,40 @@ jobs:
           import android.os.Bundle;
           import android.webkit.*;
           import androidx.webkit.WebViewAssetLoader;
+          import androidx.webkit.*;
+          import ai.onnxruntime.*;
+          import java.nio.*;
+          import java.util.*;
+          import java.util.concurrent.*;
 
           public class MainActivity extends Activity {
             private ValueCallback<Uri[]> picker;
+            private final ExecutorService worker = Executors.newSingleThreadExecutor();
+            private OrtSession session;
+            private String cmd;
+
+            private byte[] handle(String c, byte[] data) throws Exception {
+              OrtEnvironment env = OrtEnvironment.getEnvironment();
+              if (c.equals("model")) {
+                if (session != null) session.close();
+                OrtSession.SessionOptions o = new OrtSession.SessionOptions();
+                o.setIntraOpNumThreads(Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors())));
+                session = env.createSession(data, o);
+                return null;
+              }
+              String[] d = c.substring(4).split(",");
+              long[] shape = new long[d.length];
+              for (int i = 0; i < d.length; i++) shape[i] = Long.parseLong(d[i]);
+              ByteBuffer in = ByteBuffer.allocateDirect(data.length).order(ByteOrder.nativeOrder());
+              in.put(data).rewind();
+              try (OnnxTensor t = OnnxTensor.createTensor(env, in.asFloatBuffer(), shape);
+                   OrtSession.Result r = session.run(Collections.singletonMap(session.getInputNames().iterator().next(), t))) {
+                ByteBuffer out = ((OnnxTensor) r.get(0)).getByteBuffer();
+                byte[] bytes = new byte[out.remaining()];
+                out.get(bytes);
+                return bytes;
+              }
+            }
 
             @Override protected void onCreate(Bundle b) {
               super.onCreate(b);
@@ -93,6 +147,20 @@ jobs:
                   return true;
                 }
               });
+              WebViewCompat.addWebMessageListener(web, "native", Collections.singleton("https://appassets.androidplatform.net"),
+                  (view, msg, origin, main, reply) -> {
+                    if (msg.getType() == WebMessageCompat.TYPE_STRING) { cmd = msg.getData(); return; }
+                    final String c = cmd;
+                    final byte[] data = msg.getArrayBuffer();
+                    worker.execute(() -> {
+                      try {
+                        byte[] out = handle(c, data);
+                        runOnUiThread(() -> { if (out == null) reply.postMessage("ok"); else reply.postMessage(out); });
+                      } catch (Throwable e) {
+                        runOnUiThread(() -> reply.postMessage("err:" + e.getMessage()));
+                      }
+                    });
+                  });
               setContentView(web);
               web.loadUrl("https://appassets.androidplatform.net/assets/index.html");
             }
