@@ -53,6 +53,98 @@ jobs:
           # keep the screen responsive during analysis
           sed -i 's/for (let f = 0; f < dimT; f++) {/& if (f % 16 === 0) await new Promise((r) => setTimeout(r));/; s/step = C >> 1;/step = Math.round(C * 0.8);/; s/WebGPU (fast)/Native engine (fast)/' $P/assets/index.html
 
+          python3 - <<'EOF'
+          p = 'android/app/src/main/assets/index.html'
+          s = open(p, encoding='utf-8').read()
+          def rep(a, b):
+              global s
+              assert a in s, a
+              s = s.replace(a, b, 1)
+          # decode the next song in advance
+          rep('await ctx.decodeAudioData(await file.arrayBuffer());', 'await getDecoded(ctx, file);')
+          rep('const cur = dom.playlistList', 'preloadNext(); const cur = dom.playlistList')
+          rep('async function playTrackAt', """const ready = new Map();
+            function getDecoded(ctx, file) {
+              if (!ready.has(file)) {
+                const p = file.arrayBuffer().then((b) => ctx.decodeAudioData(b));
+                p.catch(() => ready.delete(file));
+                ready.set(file, p);
+              }
+              return ready.get(file);
+            }
+            function preloadNext() {
+              const i = state.currentIndex, next = state.playlist[(i + 1) % state.playlist.length];
+              for (const f of ready.keys()) if (f !== next && f !== state.playlist[i]) ready.delete(f);
+              if (!state.shuffle && next) getDecoded(audioCtx, next).catch(() => {});
+            }
+            async function playTrackAt""")
+          i = s.rindex('</body>')
+          s = s[:i] + """<script>(() => {
+          const t = document.getElementById('trackTitle'), l = document.getElementById('playPauseText');
+          let timer;
+          const u = () => { clearTimeout(timer); timer = setTimeout(() => Player.update(t.textContent, l.textContent === 'Pause'), 300); };
+          [t, l].forEach((e) => new MutationObserver(u).observe(e, { childList: true, subtree: true, characterData: true }));
+          })();</script>
+          """ + s[i:]
+          open(p, 'w', encoding='utf-8').write(s)
+          EOF
+          cat > $P/java/com/stem/player/PlayerService.java <<'EOF'
+          package com.stem.player;
+          import android.app.*;
+          import android.content.Intent;
+          import android.media.MediaMetadata;
+          import android.media.session.*;
+          import android.os.*;
+
+          public class PlayerService extends Service {
+            private MediaSession ms;
+            private PowerManager.WakeLock lock;
+            private String title = "Stem Player";
+            private boolean playing;
+            @Override public IBinder onBind(Intent i) { return null; }
+            @Override public void onCreate() {
+              getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("play", "Playback", NotificationManager.IMPORTANCE_LOW));
+              lock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "stem:play");
+              lock.setReferenceCounted(false);
+              ms = new MediaSession(this, "stem");
+              ms.setCallback(new MediaSession.Callback() {
+                @Override public void onPlay() { if (!playing) MainActivity.click("playPauseBtn"); }
+                @Override public void onPause() { if (playing) MainActivity.click("playPauseBtn"); }
+                @Override public void onSkipToNext() { MainActivity.click("nextBtn"); }
+                @Override public void onSkipToPrevious() { MainActivity.click("prevBtn"); }
+              });
+              ms.setActive(true);
+            }
+            @Override public int onStartCommand(Intent i, int flags, int id) {
+              if (i != null && i.getAction() != null) MainActivity.click(i.getAction());
+              else if (i != null) { title = i.getStringExtra("title"); playing = i.getBooleanExtra("playing", false); }
+              if (playing) lock.acquire(); else if (lock.isHeld()) lock.release();
+              show();
+              return START_NOT_STICKY;
+            }
+            private Notification.Action action(int icon, String name, String button, int code) {
+              PendingIntent p = PendingIntent.getService(this, code, new Intent(this, PlayerService.class).setAction(button), PendingIntent.FLAG_IMMUTABLE);
+              return new Notification.Action.Builder(icon, name, p).build();
+            }
+            private void show() {
+              ms.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title).putString(MediaMetadata.METADATA_KEY_ARTIST, "Stem Player").build());
+              ms.setPlaybackState(new PlaybackState.Builder()
+                  .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                  .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f).build());
+              Notification n = new Notification.Builder(this, "play").setSmallIcon(android.R.drawable.ic_media_play)
+                  .setContentTitle(title).setVisibility(Notification.VISIBILITY_PUBLIC)
+                  .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                  .addAction(action(android.R.drawable.ic_media_previous, "Previous", "prevBtn", 1))
+                  .addAction(action(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play, "Play or pause", "playPauseBtn", 2))
+                  .addAction(action(android.R.drawable.ic_media_next, "Next", "nextBtn", 3))
+                  .setStyle(new Notification.MediaStyle().setMediaSession(ms.getSessionToken()).setShowActionsInCompactView(0, 1, 2)).build();
+              if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, 2); else startForeground(1, n);
+            }
+            @Override public void onTaskRemoved(Intent i) { stopSelf(); }
+            @Override public void onDestroy() { if (lock.isHeld()) lock.release(); ms.release(); }
+          }
+          EOF
+
           cat > android/settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -64,7 +156,7 @@ jobs:
           android {
             namespace 'com.stem.player'
             compileSdk 34
-            defaultConfig { applicationId 'com.stem.player'; minSdk 26; targetSdk 34; versionCode ${{ github.run_number }}; versionName '1.1'; ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' } }
+            defaultConfig { applicationId 'com.stem.player'; minSdk 26; targetSdk 34; versionCode ${{ github.run_number }}; versionName '1.2'; ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' } }
             signingConfigs { mine { storeFile file('../../app.keystore'); storePassword 'stemplayer'; keyAlias 'stem'; keyPassword 'stemplayer' } }
             buildTypes { debug { signingConfig signingConfigs.mine } }
           }
@@ -73,10 +165,15 @@ jobs:
           cat > $P/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+            <uses-permission android:name="android.permission.WAKE_LOCK"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
             <application android:label="Stem Player" android:icon="@drawable/icon" android:largeHeap="true" android:theme="@android:style/Theme.Material.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
               </activity>
+              <service android:name=".PlayerService" android:foregroundServiceType="mediaPlayback" android:exported="false"/>
             </application>
           </manifest>
           EOF
@@ -97,6 +194,16 @@ jobs:
 
           public class MainActivity extends Activity {
             private ValueCallback<Uri[]> picker;
+            private static WebView page;
+            private boolean started;
+            static void click(String id) {
+              if (page != null) page.post(() -> page.evaluateJavascript("document.getElementById('" + id + "').click()", null));
+            }
+            @Override protected void onDestroy() {
+              stopService(new Intent(this, PlayerService.class));
+              page = null;
+              super.onDestroy();
+            }
             private final ExecutorService worker = Executors.newSingleThreadExecutor();
             private OrtSession session;
             private String cmd;
@@ -126,7 +233,19 @@ jobs:
 
             @Override protected void onCreate(Bundle b) {
               super.onCreate(b);
-              WebView web = new WebView(this);
+              WebView web = new WebView(this) {
+                @Override protected void onWindowVisibilityChanged(int v) { super.onWindowVisibilityChanged(android.view.View.VISIBLE); }
+              };
+              page = web;
+              if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{ "android.permission.POST_NOTIFICATIONS" }, 2);
+              web.addJavascriptInterface(new Object() {
+                @JavascriptInterface public void update(String title, boolean playing) {
+                  if (!playing && !started) return;
+                  started = true;
+                  try { startForegroundService(new Intent(MainActivity.this, PlayerService.class).putExtra("title", title).putExtra("playing", playing)); }
+                  catch (Exception e) { android.util.Log.w("stem", e); }
+                }
+              }, "Player");
               web.getSettings().setJavaScriptEnabled(true);
               web.getSettings().setDomStorageEnabled(true);
               web.getSettings().setMediaPlaybackRequiresUserGesture(false);
