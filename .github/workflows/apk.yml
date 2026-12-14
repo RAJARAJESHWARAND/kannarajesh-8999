@@ -1,0 +1,119 @@
+name: Build APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Signing key (created once, so updates keep your data)
+        run: |
+          if [ ! -f app.keystore ]; then
+            keytool -genkeypair -keystore app.keystore -storepass stemplayer -keypass stemplayer -alias stem -keyalg RSA -keysize 2048 -validity 10000 -dname CN=StemPlayer
+            git config user.name build && git config user.email build@users.noreply.github.com
+            git add app.keystore && git commit -m "Add signing key" && git push
+          fi
+      - name: Create Android project
+        run: |
+          P=android/app/src/main
+          mkdir -p $P/java/com/stem/player $P/assets/ort $P/res/drawable
+          cp index.html addon.js $P/assets/
+          cp icon-192.png $P/res/drawable/icon.png
+          # put libraries inside the app so it works offline
+          curl -fsSL https://cdn.tailwindcss.com/3.4.17 -o $P/assets/tailwind.js
+          sed -i 's#https://cdn.tailwindcss.com#tailwind.js#; s#https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.1/dist/#https://appassets.androidplatform.net/assets/ort/#' $P/assets/index.html
+          npm pack onnxruntime-web@1.17.1 && tar xzf onnxruntime-web-1.17.1.tgz
+          cp package/dist/ort.min.js package/dist/ort.webgpu.min.js package/dist/*.wasm $P/assets/ort/
+
+          cat > android/settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          echo "android.useAndroidX=true" > android/gradle.properties
+          cat > android/app/build.gradle <<EOF
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.stem.player'
+            compileSdk 34
+            defaultConfig { applicationId 'com.stem.player'; minSdk 26; targetSdk 34; versionCode ${{ github.run_number }}; versionName '1.0' }
+            signingConfigs { mine { storeFile file('../../app.keystore'); storePassword 'stemplayer'; keyAlias 'stem'; keyPassword 'stemplayer' } }
+            buildTypes { debug { signingConfig signingConfigs.mine } }
+          }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
+          EOF
+          cat > $P/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="Stem Player" android:icon="@drawable/icon" android:largeHeap="true" android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > $P/java/com/stem/player/MainActivity.java <<'EOF'
+          package com.stem.player;
+          import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.webkit.*;
+          import androidx.webkit.WebViewAssetLoader;
+
+          public class MainActivity extends Activity {
+            private ValueCallback<Uri[]> picker;
+
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              WebView web = new WebView(this);
+              web.getSettings().setJavaScriptEnabled(true);
+              web.getSettings().setDomStorageEnabled(true);
+              web.getSettings().setMediaPlaybackRequiresUserGesture(false);
+              final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                  .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
+              web.setWebViewClient(new WebViewClient() {
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                  return loader.shouldInterceptRequest(r.getUrl());
+                }
+              });
+              web.setWebChromeClient(new WebChromeClient() {
+                @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                  if (picker != null) picker.onReceiveValue(null);
+                  picker = cb;
+                  Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                  i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                  startActivityForResult(i, 1);
+                  return true;
+                }
+              });
+              setContentView(web);
+              web.loadUrl("https://appassets.androidplatform.net/assets/index.html");
+            }
+
+            @Override protected void onActivityResult(int req, int res, Intent data) {
+              if (req != 1 || picker == null) return;
+              Uri[] out = null;
+              if (res == RESULT_OK && data != null) {
+                ClipData c = data.getClipData();
+                if (c != null) {
+                  out = new Uri[c.getItemCount()];
+                  for (int i = 0; i < out.length; i++) out[i] = c.getItemAt(i).getUri();
+                } else if (data.getData() != null) out = new Uri[]{ data.getData() };
+              }
+              picker.onReceiveValue(out);
+              picker = null;
+            }
+
+            @Override public void onBackPressed() { moveTaskToBack(true); }
+          }
+          EOF
+      - run: gradle -p android assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: stemplayer-apk, path: android/app/build/outputs/apk/debug/app-debug.apk }
