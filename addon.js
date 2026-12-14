@@ -59,8 +59,7 @@
   // ---- analysed stems: compute once, reuse ----
   const App = window.StemApp;
   const cached = new Set(await op('stems', 'readonly', (s) => s.getAllKeys()));
-  const fp = () => {
-    const b = App.buffer();
+  const fp = (b = App.buffer()) => {
     if (!b) return '';
     const d = b.getChannelData(0);
     let sum = 0;
@@ -74,14 +73,38 @@
     return b;
   };
   const ready = App.neuralReady, run = App.neuralRun, finish = App.finish;
-  App.finish = (st, share) => {
-    const key = fp();
-    finish(st, share);
+  App.has = () => cached.has(fp());
+  App.store = (st, share, buf) => {
+    const key = fp(buf);
     op('stems', 'readwrite', (s) => s.put({ v: pack(st.vocals), m: pack(st.music), share }, key))
       .then(() => cached.add(key)).catch(full);
   };
+  App.finish = (st, share) => { const buf = App.buffer(); finish(st, share); App.store(st, share, buf); };
   App.neuralReady = () => ready() || cached.has(fp());
-  let busy = false;
+  let busy = false, waiting = false;
+
+  const all = document.createElement('button');
+  all.className = 'w-full mt-3 py-3 rounded-2xl bg-indigo-500 text-white text-sm font-bold';
+  all.textContent = 'Analyze all songs';
+  $('dropZone').after(all);
+  all.onclick = async () => {
+    if (!ready()) { alert('Load the .onnx model in the Mixer tab first.'); return; }
+    if (busy) { alert('An analysis is already running. Try again when it finishes.'); return; }
+    busy = true; all.disabled = true;
+    let failed = 0;
+    const list = await savedSongs();
+    for (let i = 0; i < list.length; i++) {
+      all.textContent = 'Analyzing ' + (i + 1) + ' / ' + list.length;
+      try {
+        const buf = await App.ctx().decodeAudioData(await list[i].arrayBuffer());
+        if (!cached.has(fp(buf))) await App.analyze(buf);
+      } catch (e) { failed++; console.error(e); }
+      if (waiting && App.has()) { waiting = false; App.neuralRun(); }
+    }
+    busy = false; all.disabled = false;
+    all.textContent = failed ? 'Done, ' + failed + ' failed' : 'Analyze all songs';
+    if (waiting) { waiting = false; App.neuralRun(); }
+  };
   App.neuralRun = async () => {
     const buf = App.buffer(), key = fp();
     if (cached.has(key)) {
@@ -89,7 +112,7 @@
       if (App.buffer() === buf) finish({ vocals: unpack(r.v), music: unpack(r.m) }, r.share);
       return;
     }
-    if (busy) { App.progress(1); return; }
+    if (busy) { waiting = true; App.progress(1); return; }
     busy = true;
     try { await run(); } finally { busy = false; }
     if (App.buffer() !== buf && App.neuralReady()) App.neuralRun();
