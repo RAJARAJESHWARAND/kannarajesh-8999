@@ -21,89 +21,9 @@ jobs:
       - name: Create Android project
         run: |
           P=android/app/src/main
-          mkdir -p $P/java/com/stem/player $P/assets/ort $P/res/drawable
-          cp index.html addon.js $P/assets/
+          mkdir -p $P/java/com/stem/player $P/assets $P/res/drawable
+          cp index.html $P/assets/
           cp icon-192.png $P/res/drawable/icon.png
-          # put libraries inside the app so it works offline
-          curl -fsSL https://cdn.tailwindcss.com/3.4.17 -o $P/assets/tailwind.js
-          sed -i 's#https://cdn.tailwindcss.com#tailwind.js#; s#https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.1/dist/#https://appassets.androidplatform.net/assets/ort/#' $P/assets/index.html
-          cat > $P/assets/ort/ort.min.js <<'EOF'
-          (() => {
-            let pending, queue = Promise.resolve();
-            native.onmessage = (e) => {
-              const p = pending; pending = null;
-              if (typeof e.data === 'string' && e.data.startsWith('err:')) p.no(new Error(e.data.slice(4)));
-              else p.ok(e.data);
-            };
-            const call = (cmd, buf) => (queue = queue.catch(() => {}).then(() => new Promise((ok, no) => {
-              pending = { ok, no }; native.postMessage(cmd); native.postMessage(buf);
-            })));
-            window.ort = {
-              env: { wasm: {} },
-              Tensor: function (type, data, dims) { this.data = data; this.dims = dims; },
-              InferenceSession: { create: async (bytes) => {
-                await call('model', bytes.slice().buffer);
-                return { inputNames: ['x'], outputNames: ['y'], run: async ({ x }) =>
-                  ({ y: { data: new Float32Array(await call('run:' + x.dims.join(','), x.data.slice().buffer)) } }) };
-              } }
-            };
-          })();
-          EOF
-          cp $P/assets/ort/ort.min.js $P/assets/ort/ort.webgpu.min.js
-          # keep the screen responsive during analysis
-          sed -i 's/for (let f = 0; f < dimT; f++) {/& if (f % 16 === 0) await new Promise((r) => setTimeout(r));/; s/step = C >> 1;/step = Math.round(C * 0.8);/; s/WebGPU (fast)/Native engine (fast)/' $P/assets/index.html
-
-          python3 - <<'EOF'
-          p = 'android/app/src/main/assets/index.html'
-          s = open(p, encoding='utf-8').read()
-          def rep(a, b):
-              global s
-              assert a in s, a
-              s = s.replace(a, b, 1)
-          # decode the next song in advance
-          rep('await ctx.decodeAudioData(await file.arrayBuffer());', 'await getDecoded(ctx, file);')
-          rep('const cur = dom.playlistList', 'preloadNext(); const cur = dom.playlistList')
-          rep('async function playTrackAt', """const ready = new Map();
-            function getDecoded(ctx, file) {
-              if (!ready.has(file)) {
-                const p = file.arrayBuffer().then((b) => ctx.decodeAudioData(b));
-                p.catch(() => ready.delete(file));
-                ready.set(file, p);
-              }
-              return ready.get(file);
-            }
-            function preloadNext() {
-              const i = state.currentIndex, next = state.playlist[(i + 1) % state.playlist.length];
-              for (const f of ready.keys()) if (f !== next && f !== state.playlist[i]) ready.delete(f);
-              if (!state.shuffle && next) getDecoded(audioCtx, next).catch(() => {});
-            }
-            async function playTrackAt""")
-          # finish and save an analysis even if the song is changed
-          rep("if (App.buffer() !== src) { running = false; return; }   // track changed: abandon", "")
-          rep("if (App.buffer() !== src) { running = false; return; }", "")
-          rep("App.progress(Math.min(99,", "if (App.buffer() === src) App.progress(Math.min(99,")
-          rep("App.finish({ vocals, music }, eM > 0 ? Math.min(1, eV / eM) : 0);", "const share = eM > 0 ? Math.min(1, eV / eM) : 0;\n      if (App.buffer() === src) App.finish({ vocals, music }, share); else App.store({ vocals, music }, share, src);")
-          rep("App.fail();\n      say(", "if (App.buffer() === src) App.fail();\n      say(")
-          # faster manual song change
-          rep("const token = ++loadToken;\n    try {", "const token = ++loadToken;\n    dom.trackTitle.textContent = dom.miniTitle.textContent = trackLabel(file);\n    try {")
-          rep("cur.scrollIntoView({ block: 'nearest' });\n      if (state.autoAnalyze) runSpectralStemAnalysis();", "cur.scrollIntoView({ block: 'nearest' });\n      setTimeout(() => { if (token === loadToken && state.autoAnalyze) runSpectralStemAnalysis(); }, window.StemApp.has && window.StemApp.has() ? 0 : 4000);")
-          rep("const i = state.currentIndex, next", "const i = state.currentIndex, prev = state.playlist[i - 1], next")
-          rep("f !== next && f !== state.playlist[i]", "f !== next && f !== prev && f !== state.playlist[i]")
-          rep("if (!state.shuffle && next) getDecoded(audioCtx, next).catch(() => {});", "if (!state.shuffle) [next, prev].forEach((f) => { if (f) getDecoded(audioCtx, f).catch(() => {}); });")
-          # let the page analyze any song, not only the one playing
-          rep("async function separate() {", "async function separate(target) {")
-          rep("src = App.buffer();", "src = target || App.buffer();")
-          rep("App.neuralRun = separate;", "App.neuralRun = separate; App.analyze = separate;")
-          i = s.rindex('</body>')
-          s = s[:i] + """<script>(() => {
-          const t = document.getElementById('trackTitle'), l = document.getElementById('playPauseText');
-          let timer;
-          const u = () => { clearTimeout(timer); timer = setTimeout(() => Player.update(t.textContent, l.textContent === 'Pause'), 300); };
-          [t, l].forEach((e) => new MutationObserver(u).observe(e, { childList: true, subtree: true, characterData: true }));
-          })();</script>
-          """ + s[i:]
-          open(p, 'w', encoding='utf-8').write(s)
-          EOF
           cat > $P/java/com/stem/player/PlayerService.java <<'EOF'
           package com.stem.player;
           import android.app.*;
@@ -115,7 +35,7 @@ jobs:
           public class PlayerService extends Service {
             private MediaSession ms;
             private PowerManager.WakeLock lock;
-            private String title = "Stem Player";
+            private String title = "Mocha Player";
             private boolean playing;
             @Override public IBinder onBind(Intent i) { return null; }
             @Override public void onCreate() {
@@ -143,7 +63,7 @@ jobs:
               return new Notification.Action.Builder(icon, name, p).build();
             }
             private void show() {
-              ms.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title).putString(MediaMetadata.METADATA_KEY_ARTIST, "Stem Player").build());
+              ms.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title).putString(MediaMetadata.METADATA_KEY_ARTIST, "Mocha Player").build());
               ms.setPlaybackState(new PlaybackState.Builder()
                   .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
                   .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f).build());
@@ -172,11 +92,11 @@ jobs:
           android {
             namespace 'com.stem.player'
             compileSdk 34
-            defaultConfig { applicationId 'com.stem.player'; minSdk 26; targetSdk 34; versionCode ${{ github.run_number }}; versionName '1.4'; ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' } }
+            defaultConfig { applicationId 'com.stem.player'; minSdk 26; targetSdk 34; versionCode ${{ github.run_number }}; versionName '2.0' }
             signingConfigs { mine { storeFile file('../../app.keystore'); storePassword 'stemplayer'; keyAlias 'stem'; keyPassword 'stemplayer' } }
             buildTypes { debug { signingConfig signingConfigs.mine } }
           }
-          dependencies { implementation 'androidx.webkit:webkit:1.11.0'; implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.19.2' }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
           EOF
           cat > $P/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -185,7 +105,7 @@ jobs:
             <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
             <uses-permission android:name="android.permission.WAKE_LOCK"/>
             <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-            <application android:label="Stem Player" android:icon="@drawable/icon" android:largeHeap="true" android:theme="@android:style/Theme.Material.NoActionBar">
+            <application android:label="Mocha Player" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
               </activity>
@@ -202,11 +122,6 @@ jobs:
           import android.os.Bundle;
           import android.webkit.*;
           import androidx.webkit.WebViewAssetLoader;
-          import androidx.webkit.*;
-          import ai.onnxruntime.*;
-          import java.nio.*;
-          import java.util.*;
-          import java.util.concurrent.*;
 
           public class MainActivity extends Activity {
             private ValueCallback<Uri[]> picker;
@@ -220,33 +135,6 @@ jobs:
               page = null;
               super.onDestroy();
             }
-            private final ExecutorService worker = Executors.newSingleThreadExecutor();
-            private OrtSession session;
-            private String cmd;
-
-            private byte[] handle(String c, byte[] data) throws Exception {
-              OrtEnvironment env = OrtEnvironment.getEnvironment();
-              if (c.equals("model")) {
-                if (session != null) session.close();
-                OrtSession.SessionOptions o = new OrtSession.SessionOptions();
-                o.setIntraOpNumThreads(Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors())));
-                session = env.createSession(data, o);
-                return null;
-              }
-              String[] d = c.substring(4).split(",");
-              long[] shape = new long[d.length];
-              for (int i = 0; i < d.length; i++) shape[i] = Long.parseLong(d[i]);
-              ByteBuffer in = ByteBuffer.allocateDirect(data.length).order(ByteOrder.nativeOrder());
-              in.put(data).rewind();
-              try (OnnxTensor t = OnnxTensor.createTensor(env, in.asFloatBuffer(), shape);
-                   OrtSession.Result r = session.run(Collections.singletonMap(session.getInputNames().iterator().next(), t))) {
-                ByteBuffer out = ((OnnxTensor) r.get(0)).getByteBuffer();
-                byte[] bytes = new byte[out.remaining()];
-                out.get(bytes);
-                return bytes;
-              }
-            }
-
             @Override protected void onCreate(Bundle b) {
               super.onCreate(b);
               WebView web = new WebView(this) {
@@ -282,20 +170,6 @@ jobs:
                   return true;
                 }
               });
-              WebViewCompat.addWebMessageListener(web, "native", Collections.singleton("https://appassets.androidplatform.net"),
-                  (view, msg, origin, main, reply) -> {
-                    if (msg.getType() == WebMessageCompat.TYPE_STRING) { cmd = msg.getData(); return; }
-                    final String c = cmd;
-                    final byte[] data = msg.getArrayBuffer();
-                    worker.execute(() -> {
-                      try {
-                        byte[] out = handle(c, data);
-                        runOnUiThread(() -> { if (out == null) reply.postMessage("ok"); else reply.postMessage(out); });
-                      } catch (Throwable e) {
-                        runOnUiThread(() -> reply.postMessage("err:" + e.getMessage()));
-                      }
-                    });
-                  });
               setContentView(web);
               web.loadUrl("https://appassets.androidplatform.net/assets/index.html");
             }
