@@ -15,7 +15,7 @@
     t.oncomplete = () => ok(q && q.result);
     t.onerror = t.onabort = () => no(t.error);
   });
-  const full = () => alert('Phone storage pothala. Save aagala.');
+  const full = () => alert('Not enough phone storage. Could not save.');
   const feed = (input, files) => {
     const dt = new DataTransfer();
     files.forEach((f) => dt.items.add(f));
@@ -47,7 +47,7 @@
   // ---- Clear = delete saved songs and stems ----
   document.addEventListener('click', (e) => {
     if (e.target.closest('#clearPlaylistBtn')) {
-      if (!confirm('Save panna ella songs-um analysis-um delete pannava?')) { e.stopPropagation(); return; }
+      if (!confirm('Delete all saved songs and their analysis?')) { e.stopPropagation(); return; }
       op('songs', 'readwrite', (s) => s.clear());
       op('stems', 'readwrite', (s) => s.clear());
       cached.clear();
@@ -67,7 +67,7 @@
     for (let i = 0; i < 256; i++) sum += Math.abs(d[Math.floor(i * d.length / 256)]);
     return b.length + '|' + b.sampleRate + '|' + sum.toFixed(5);
   };
-  const pack = (b) => [0, 1].map((c) => Int16Array.from(b.getChannelData(c), (v) => Math.max(-1, Math.min(1, v)) * 32767));
+  const pack = (b) => [0, 1].map((c) => { const d = b.getChannelData(c), a = new Int16Array(d.length); for (let i = 0; i < d.length; i++) a[i] = d[i] > 1 ? 32767 : d[i] < -1 ? -32767 : d[i] * 32767; return a; });
   const unpack = (chs) => {
     const b = App.ctx().createBuffer(2, chs[0].length, 44100);
     chs.forEach((a, c) => { const d = b.getChannelData(c); for (let i = 0; i < a.length; i++) d[i] = a[i] / 32767; });
@@ -106,7 +106,7 @@
     const b = document.createElement('button');
     b.id = 'restoreBtn';
     b.className = 'w-full mb-3 py-3 rounded-2xl bg-sky-500 text-slate-950 text-sm font-bold';
-    b.textContent = 'Saved songs open pannu (' + songs.length + ')';
+    b.textContent = 'Open saved songs (' + songs.length + ')';
     b.onclick = () => { b.remove(); feed($('audioFileInput'), songs); };
     $('dropZone').before(b);
   }
@@ -137,4 +137,107 @@
   document.addEventListener('click', () => {
     keeper.play().then(() => { if (label.textContent !== 'Pause') keeper.pause(); }).catch(() => {});
   }, { once: true, capture: true });
+})();
+
+// ---- auto sort: Melody / Vibe / Kuthu (estimate, user can correct) ----
+(async () => {
+  const db = await new Promise((ok, no) => {
+    const r = indexedDB.open('stemplayer', 1);
+    r.onupgradeneeded = () => ['songs', 'stems', 'model'].forEach((s) => r.result.createObjectStore(s));
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  });
+  const songs = () => new Promise((ok) => { const q = db.transaction('songs').objectStore('songs').getAll(); q.onsuccess = () => ok(q.result); });
+  const TYPES = ['Melody', 'Vibe', 'Kuthu'];
+  let tags = {};
+  try { tags = JSON.parse(localStorage.getItem('stemMoods') || '{}'); } catch (e) { tags = {}; }
+  const id = (f) => f.name + '|' + f.size;
+  const save = () => localStorage.setItem('stemMoods', JSON.stringify(tags));
+
+  async function classify(file) {
+    const rate = 11025, hop = 256, fps = rate / hop;
+    const buf = await new OfflineAudioContext(1, 1, rate).decodeAudioData(await file.arrayBuffer());
+    const d = buf.getChannelData(0);
+    const len = Math.min(d.length, rate * 90), from = Math.floor((d.length - len) / 2);
+    const env = [];
+    let low = 0;
+    for (let i = from; i + hop <= from + len; i += hop) {
+      let e = 0;
+      for (let j = i; j < i + hop; j++) { low += 0.08 * (d[j] - low); e += low * low; }
+      env.push(Math.sqrt(e / hop));
+    }
+    const mean = env.reduce((a, b) => a + b, 0) / env.length || 1;
+    const on = env.map((v, i) => Math.max(0, v - (env[i - 1] || v)));
+    const punch = on.reduce((a, b) => a + b, 0) / on.length / mean;
+    let bpm = 0, best = -1;
+    for (let lag = Math.floor(fps * 60 / 180); lag <= Math.ceil(fps * 60 / 75); lag++) {
+      let s = 0;
+      for (let i = lag; i < on.length; i++) s += on[i] * on[i - lag];
+      s /= on.length - lag;
+      if (s > best) { best = s; bpm = 60 * fps / lag; }
+    }
+    return punch < 0.09 ? 'Melody' : (punch >= 0.16 && bpm >= 110 ? 'Kuthu' : 'Vibe');
+  }
+
+  const card = document.createElement('div');
+  card.className = 'mt-4 rounded-2xl bg-surface border border-slate-800 p-3 text-xs';
+  document.getElementById('dropZone').after(card);
+  let list = [], status = '';
+
+  function render() {
+    card.hidden = !list.length;
+    card.textContent = status || 'Song type (change it if wrong)';
+    const bar = document.createElement('div');
+    bar.className = 'grid grid-cols-4 gap-1.5 my-2';
+    ['All', ...TYPES].forEach((t) => {
+      const group = list.filter((f) => t === 'All' || tags[id(f)] === t);
+      const b = document.createElement('button');
+      b.className = 'py-2 rounded-xl bg-sky-500 text-slate-950 font-bold';
+      b.textContent = t + ' ' + group.length;
+      b.disabled = !group.length;
+      b.onclick = () => {
+        const dt = new DataTransfer();
+        group.forEach((f) => dt.items.add(f));
+        const input = document.getElementById('audioFileInput');
+        input.files = dt.files;
+        const ev = new Event('change', { bubbles: true });
+        ev.replay = true;
+        input.dispatchEvent(ev);
+      };
+      bar.append(b);
+    });
+    card.append(bar);
+    list.forEach((f) => {
+      const row = document.createElement('label');
+      row.className = 'flex items-center gap-2 py-1';
+      const name = document.createElement('span');
+      name.className = 'flex-1 truncate';
+      name.textContent = f.name;
+      const sel = document.createElement('select');
+      sel.className = 'bg-slate-900 rounded-lg px-2 py-1';
+      ['?', ...TYPES].forEach((t) => sel.add(new Option(t)));
+      sel.value = tags[id(f)] || '?';
+      sel.onchange = () => { tags[id(f)] = sel.value; save(); render(); };
+      row.append(name, sel);
+      card.append(row);
+    });
+  }
+
+  let busy = false, again = false;
+  async function scan() {
+    if (busy) { again = true; return; }
+    busy = true;
+    list = await songs();
+    const todo = list.filter((f) => !tags[id(f)]);
+    for (let i = 0; i < todo.length; i++) {
+      status = 'Sorting songs ' + (i + 1) + '/' + todo.length;
+      render();
+      try { tags[id(todo[i])] = await classify(todo[i]); save(); } catch (e) { console.error(e); }
+    }
+    status = '';
+    render();
+    busy = false;
+    if (again) { again = false; scan(); }
+  }
+  new MutationObserver(scan).observe(document.getElementById('playlistSummary'), { childList: true, characterData: true, subtree: true });
+  scan();
 })();
